@@ -926,3 +926,35 @@ mark { color: var(--text); background: color-mix(in srgb, var(--c-asserted) 25%,
     max-width: calc(100vw - 32px);
   }
 }
+
+/* ---- share (export / import) view -------------------------------------- */
+
+.share-layout { display: grid; gap: 16px; }
+.share-panel h2 { margin: 0 0 6px; font-size: 17px; }
+.share-hint { margin: 0 0 12px; font-size: 13px; line-height: 20px; color: var(--text-muted); }
+.share-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.share-col-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.share-col-head h3 { margin: 0; font-size: 14px; }
+.share-filter { flex: 1; max-width: 220px; padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); color: var(--text); font-size: 13px; }
+.share-rows { max-height: 380px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-control); }
+.share-row { display: flex; gap: 8px; align-items: flex-start; padding: 7px 10px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.share-row:last-child { border-bottom: none; }
+.share-row:hover { background: var(--surface-muted); }
+.share-row input { margin-top: 3px; }
+.share-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.share-row-text b { font-weight: 600; font-size: 13px; line-height: 18px; }
+.share-sub { font-size: 12px; line-height: 17px; color: var(--text-muted); word-break: break-all; }
+.share-inline { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.chip-soft { border-style: dashed; }
+.share-group { margin: 10px 0 0; }
+.share-group h3 { margin: 0 0 6px; font-size: 13px; }
+.share-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 20px; display: grid; gap: 4px; }
+.share-list code, .share-panel code { font-family: var(--font-mono); font-size: 12px; }
+.share-dialog { width: min(720px, 92vw); max-height: 84vh; overflow: auto; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); color: var(--text); }
+.share-dialog h2 { margin: 0 0 10px; font-size: 16px; }
+.share-dialog::backdrop { background: rgba(0, 0, 0, .35); }
+
+@media (max-width: 760px) {
+  .share-columns { grid-template-columns: 1fr; }
+  .share-rows { max-height: 260px; }
+}

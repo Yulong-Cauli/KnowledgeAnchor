@@ -1093,10 +1093,265 @@ function renderNew() {
   });
 }
 
+// ----------------------------------------------------------------- share --
+// .ka 分享包：勾选笔记 / Claim → 预览依赖 → 导出；选择 .ka/.zip → 校验预览 → 导入。
+
+const shareState = {
+  selectedNotes: new Set(),
+  selectedClaims: new Set(),
+  list: null,
+};
+
+function shareRow(label, sub, checked, datasetAttrs, extraClass = '') {
+  return `<label class="share-row ${extraClass}">
+    <input type="checkbox" ${checked ? 'checked' : ''} ${datasetAttrs}>
+    <span class="share-row-text"><b>${esc(label)}</b>${sub ? `<span class="share-sub">${esc(sub)}</span>` : ''}</span>
+  </label>`;
+}
+
+function shareFilterList(rows, query) {
+  const terms = query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
+  if (!terms.length) return rows;
+  return rows.filter((row) => terms.every((term) => row.search.toLowerCase().includes(term)));
+}
+
+function shareReportList(title, rows, format) {
+  if (!rows.length) return '';
+  return `<div class="share-group"><h3>${esc(title)}（${rows.length}）</h3><ul class="share-list">${rows.map(format).join('')}</ul></div>`;
+}
+
+async function renderShare() {
+  const host = $('#main');
+  if (!shareState.list) {
+    try { shareState.list = await api('/api/share/list'); }
+    catch (error) { host.innerHTML = `<div class="empty-state">分享列表读取失败：${esc(error.message)}</div>`; return; }
+  }
+  const { notes, claims } = shareState.list;
+  const noteRows = notes.filter((n) => n.kind === 'note').map((n) => ({ ...n, search: `${n.path} ${n.title}`.toLowerCase(), selected: shareState.selectedNotes.has(n.path) }));
+  const claimRows = claims.map((c) => ({ ...c, search: `${c.id} ${c.title} ${(c.tags ?? []).join(' ')}`.toLowerCase(), selected: shareState.selectedClaims.has(c.id) }));
+  host.innerHTML = `
+  <div class="share-layout">
+    <section class="card share-panel">
+      <h2>导出分享包（.ka）</h2>
+      <p class="share-hint">勾选要分享的笔记或 Claim，预览确认随包依赖后，导出到当前库的 <code>exports/</code>。接收方可用 KnowledgeAnchor 导入，或把 .ka 改名为 .zip 直接解压阅读。</p>
+      <div class="share-columns">
+        <div class="share-col">
+          <div class="share-col-head"><h3>笔记</h3><input id="share-note-filter" class="share-filter" type="search" placeholder="筛选笔记…" autocomplete="off"></div>
+          <div id="share-note-list" class="share-rows">${noteRows.map((n) => shareRow(n.title, n.path, n.selected, `data-note="${esc(n.path)}"`)).join('') || '<div class="empty-state">没有笔记</div>'}</div>
+        </div>
+        <div class="share-col">
+          <div class="share-col-head"><h3>Claim</h3><input id="share-claim-filter" class="share-filter" type="search" placeholder="筛选 claim…" autocomplete="off"></div>
+          <div id="share-claim-list" class="share-rows">${claimRows.map((c) => shareRow(c.title, `${c.id} · ${c.status} · ${c.stance}`, c.selected, `data-claim="${esc(c.id)}"`)).join('') || '<div class="empty-state">没有 claim</div>'}</div>
+        </div>
+      </div>
+      <div class="card-actions">
+        <span id="share-count" class="share-sub"></span>
+        <button id="share-preview-btn" class="btn btn-primary" type="button">生成导出预览</button>
+      </div>
+    </section>
+    <section class="card share-panel">
+      <h2>导入分享包</h2>
+      <p class="share-hint">从本地选择 .ka 或同格式的 .zip 文件；先校验格式、清单与校验值，再预览能合入的内容，确认后写入当前库。</p>
+      <input id="share-file" type="file" accept=".ka,.zip">
+      <div class="card-actions">
+        <button id="share-import-btn" class="btn btn-primary" type="button" disabled>校验并预览</button>
+      </div>
+      <div id="share-import-status" class="share-sub"></div>
+    </section>
+  </div>`;
+
+  const updateCount = () => {
+    $('#share-count').textContent = `已选 ${shareState.selectedNotes.size} 篇笔记、${shareState.selectedClaims.size} 个 Claim`;
+    $('#share-preview-btn').disabled = !shareState.selectedNotes.size && !shareState.selectedClaims.size;
+  };
+  host.querySelectorAll('input[data-note]').forEach((box) => box.addEventListener('change', () => {
+    if (box.checked) shareState.selectedNotes.add(box.dataset.note); else shareState.selectedNotes.delete(box.dataset.note);
+    updateCount();
+  }));
+  host.querySelectorAll('input[data-claim]').forEach((box) => box.addEventListener('change', () => {
+    if (box.checked) shareState.selectedClaims.add(box.dataset.claim); else shareState.selectedClaims.delete(box.dataset.claim);
+    updateCount();
+  }));
+  updateCount();
+  for (const [inputId, listId, key, renderRow] of [
+    ['share-note-filter', 'share-note-list', 'data-note', (n, checked) => shareRow(n.title, n.path, checked, `data-note="${esc(n.path)}"`)],
+    ['share-claim-filter', 'share-claim-list', 'data-claim', (c, checked) => shareRow(c.title, `${c.id} · ${c.status} · ${c.stance}`, checked, `data-claim="${esc(c.id)}"`)],
+  ]) {
+    const input = host.querySelector(`#${inputId}`);
+    const listEl = host.querySelector(`#${listId}`);
+    const rows = inputId === 'share-note-filter' ? noteRows : claimRows;
+    input.addEventListener('input', () => {
+      const filtered = shareFilterList(rows, input.value);
+      listEl.innerHTML = filtered.map((row) => renderRow(row, row.selected)).join('') || '<div class="empty-state">筛选无结果</div>';
+      listEl.querySelectorAll('input').forEach((box) => box.addEventListener('change', () => {
+        const keyName = box.getAttribute(key);
+        const selection = key === 'data-note' ? shareState.selectedNotes : shareState.selectedClaims;
+        if (box.checked) selection.add(keyName); else selection.delete(keyName);
+        updateCount();
+      }));
+    });
+  }
+
+  $('#share-preview-btn').addEventListener('click', async () => {
+    const button = $('#share-preview-btn');
+    button.disabled = true;
+    try {
+      const report = await api('/api/share/preview', { method: 'POST', body: JSON.stringify({ notes: [...shareState.selectedNotes], claims: [...shareState.selectedClaims] }) });
+      openExportPreviewDialog(report);
+    } catch (error) {
+      toast(`预览失败：${error.message}`);
+    } finally { button.disabled = false; }
+  });
+
+  const fileInput = $('#share-file');
+  const importBtn = $('#share-import-btn');
+  fileInput.addEventListener('change', () => { importBtn.disabled = !fileInput.files.length; $('#share-import-status').textContent = fileInput.files.length ? `${fileInput.files[0].name}（${(fileInput.files[0].size / 1024).toFixed(1)} KB）` : ''; });
+  importBtn.addEventListener('click', async () => {
+    if (!fileInput.files.length) return;
+    importBtn.disabled = true;
+    const file = fileInput.files[0];
+    $('#share-import-status').textContent = '正在校验…';
+    try {
+      const buffer = await file.arrayBuffer();
+      const report = await api('/api/share/import/preview', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: buffer });
+      openImportPreviewDialog(report, file.name);
+    } catch (error) {
+      const details = error.details?.length ? `<ul class="share-list">${error.details.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>` : '';
+      $('#share-import-status').innerHTML = `<span class="form-error">校验未通过：${esc(error.message)}</span>${details}`;
+    } finally { importBtn.disabled = false; }
+  });
+}
+
+function openExportPreviewDialog(report) {
+  const required = (row) => row.required ? '<span class="chip">必需</span>' : '<span class="chip chip-soft">可选</span>';
+  const attachmentFormat = (a) => `<li><code>${esc(a.path)}</code> <span class="share-sub">来自 ${esc(a.fromNote)}</span>${a.exists ? '' : ' <span class="field-hint">缺失</span>'}</li>`;
+  const noteFormat = (n) => `<li><code>${esc(n.path)}</code> ${required(n)} <span class="share-sub">${esc(n.reasons.join('；'))}（来自 ${esc(n.from)}）</span>
+    <label class="share-inline"><input type="checkbox" data-extra-note="${esc(n.path)}" ${n.required ? 'checked' : ''}>随包</label></li>`;
+  const claimFormat = (c) => `<li><code>${esc(c.id)}</code> ${required(c)} <span class="share-sub">${esc(c.reasons.join('；'))}（来自 ${esc(c.from)}）</span>
+    <label class="share-inline"><input type="checkbox" data-extra-claim="${esc(c.id)}" ${c.required ? 'checked' : ''}>随包</label></li>`;
+  const evidenceFormat = (e) => `<li><code>${esc(e.path)}</code> ${required(e)} <span class="share-sub">${esc(e.reasons.join('；'))}（来自 ${esc(e.from)}）</span>
+    <label class="share-inline"><input type="checkbox" data-evidence="${esc(e.path)}">随包</label></li>`;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'share-dialog';
+  dialog.innerHTML = `
+    <h2>导出预览</h2>
+    ${shareReportList('所选笔记', report.notes, (n) => `<li><code>${esc(n.path)}</code> <span class="share-sub">${esc(n.title)}</span></li>`)}
+    ${shareReportList('所选 Claim', report.claims, (c) => `<li><code>${esc(c.id)}</code> <span class="share-sub">${esc(c.title)}</span></li>`)}
+    ${shareReportList('自动附带的图片与附件', report.attachments, attachmentFormat)}
+    ${shareReportList('来源 / 关联笔记（勾选随包）', report.suggestions.notes, noteFormat)}
+    ${shareReportList('关联 / 引用 Claim（勾选随包）', report.suggestions.claims, claimFormat)}
+    ${shareReportList('核查材料证据（默认不随包）', report.suggestions.evidence, evidenceFormat)}
+    ${shareReportList('缺失依赖', report.missing, (m) => `<li><code>${esc(m.dep)}</code> <span class="share-sub">被 ${esc(m.neededBy)} 需要</span></li>`)}
+    ${report.warnings.length ? `<div class="share-group"><h3>提示（${report.warnings.length}）</h3><ul class="share-list">${report.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+    <p class="share-sub">依赖未随包的 Claim 不会导出，会列在导出结果的待处理列表里。</p>
+    <div class="card-actions">
+      <button type="button" class="btn" data-cancel>取消</button>
+      <button type="button" class="btn btn-primary" data-export>导出 .ka</button>
+    </div>`;
+  document.body.append(dialog);
+  dialog.showModal();
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('[data-cancel]').onclick = () => dialog.close();
+  dialog.querySelector('[data-export]').onclick = async (event) => {
+    const button = event.target;
+    button.disabled = true;
+    const payload = {
+      notes: [...shareState.selectedNotes],
+      claims: [...shareState.selectedClaims],
+      extraNotes: [...dialog.querySelectorAll('input[data-extra-note]:checked')].map((box) => box.dataset.extraNote),
+      extraClaims: [...dialog.querySelectorAll('input[data-extra-claim]:checked')].map((box) => box.dataset.extraClaim),
+      evidence: [...dialog.querySelectorAll('input[data-evidence]:checked')].map((box) => box.dataset.evidence),
+    };
+    try {
+      const result = await api('/api/share/export', { method: 'POST', body: JSON.stringify(payload) });
+      dialog.close();
+      openExportResultDialog(result);
+    } catch (error) {
+      const details = error.details?.length ? `<ul class="share-list">${error.details.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>` : '';
+      toast(`导出失败：${error.message}`);
+      button.insertAdjacentHTML('afterend', `<div class="form-error">${esc(error.message)}${details}</div>`);
+      button.disabled = false;
+    }
+  };
+}
+
+function openExportResultDialog(result) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'share-dialog';
+  dialog.innerHTML = `
+    <h2>导出完成</h2>
+    <p>文件名：<code>${esc(result.file)}</code></p>
+    <p class="share-sub">完整路径：${esc(result.path)}</p>
+    <p class="share-sub">${result.items} 个所选条目，包内共 ${result.files} 个文件，${(result.bytes / 1024).toFixed(1)} KB。</p>
+    ${shareReportList('待处理（未导出的 Claim）', result.pending, (p) => `<li><code>${esc(p.id)}</code> <span class="share-sub">${esc(p.reasons.join('；'))}</span></li>`)}
+    ${shareReportList('提示', (result.warnings ?? []).map((w) => ({ text: w })), (w) => `<li>${esc(w.text)}</li>`)}
+    <div class="card-actions"><button type="button" class="btn btn-primary" data-ok>好</button></div>`;
+  document.body.append(dialog);
+  dialog.showModal();
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('[data-ok]').onclick = () => dialog.close();
+}
+
+function openImportPreviewDialog(report, filename) {
+  const kindLabel = { claim: 'Claim 卡', library: '库文件', nightshift: '核查材料', figure: '实验图表', manifest: '清单' };
+  const planList = (rows) => rows.map((r) => `<li><code>${esc(r.path)}</code> <span class="share-sub">${esc(kindLabel[r.kind] ?? r.kind ?? '')}${r.reasons ? '：' + esc(r.reasons.join('；')) : ''}</span></li>`).join('');
+  const itemList = (item) => `<li><code>${esc(item.path)}</code> <span class="share-sub">${item.type === 'claim' ? esc(item.title ?? '') : '笔记'}</span></li>`;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'share-dialog';
+  dialog.innerHTML = `
+    <h2>导入预览：${esc(filename)}</h2>
+    <p class="share-sub">包内 ${report.counts.files} 个文件；新增 ${report.counts.add}，相同跳过 ${report.counts.skip}，同名冲突 ${report.counts.conflict}，待处理 ${report.counts.pending}。冲突一律保留接收方原件。</p>
+    ${shareReportList('包内所选条目', report.items, itemList)}
+    ${report.plan.add.length ? `<div class="share-group"><h3>将新增（${report.plan.add.length}）</h3><ul class="share-list">${planList(report.plan.add)}</ul></div>` : ''}
+    ${report.plan.conflict.length ? `<div class="share-group"><h3>同名冲突（保留原件，${report.plan.conflict.length}）</h3><ul class="share-list">${planList(report.plan.conflict)}</ul></div>` : ''}
+    ${report.plan.pending.length ? `<div class="share-group"><h3>待处理（暂不导入，${report.plan.pending.length}）</h3><ul class="share-list">${planList(report.plan.pending)}</ul></div>` : ''}
+    ${report.plan.skip.length ? `<div class="share-group"><h3>相同跳过（${report.plan.skip.length}）</h3><ul class="share-list"><li><span class="share-sub">内容逐字节一致的文件已略过。</span></li></ul></div>` : ''}
+    <div class="card-actions">
+      <button type="button" class="btn" data-cancel>取消</button>
+      <button type="button" class="btn btn-primary" data-apply ${report.plan.add.length ? '' : 'disabled'}>写入当前库</button>
+    </div>`;
+  document.body.append(dialog);
+  dialog.showModal();
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('[data-cancel]').onclick = () => dialog.close();
+  dialog.querySelector('[data-apply]').onclick = async (event) => {
+    event.target.disabled = true;
+    try {
+      const result = await api('/api/share/import/apply', { method: 'POST', body: JSON.stringify({ stageId: report.stageId }) });
+      dialog.close();
+      await loadData();
+      const summary = `导入完成：新增 ${result.counts.add}，跳过 ${result.counts.skip}，冲突保留原件 ${result.counts.conflict}，待处理 ${result.counts.pending}。`;
+      if (result.indexError) toast(`${summary} 注意：索引重建失败（${result.indexError}）`);
+      else toast(summary);
+      openImportResultDialog(result);
+    } catch (error) {
+      toast(`导入失败：${error.message}`);
+      event.target.disabled = false;
+    }
+  };
+}
+
+function openImportResultDialog(result) {
+  const kindLabel = { claim: 'Claim 卡', library: '库文件', nightshift: '核查材料', figure: '实验图表' };
+  const planList = (rows) => rows.map((r) => `<li><code>${esc(r.path)}</code> <span class="share-sub">${esc(kindLabel[r.kind] ?? r.kind ?? '')}${r.reasons ? '：' + esc(r.reasons.join('；')) : ''}</span></li>`).join('');
+  const dialog = document.createElement('dialog');
+  dialog.className = 'share-dialog';
+  dialog.innerHTML = `
+    <h2>导入结果</h2>
+    <p class="share-sub">实际写入 ${result.written} 个文件${result.indexError ? `；索引重建失败：${esc(result.indexError)}。请在 app/ 运行 node tools/ka.mjs index 重建。` : '，索引已重建，导入的笔记和 Claim 可直接搜索和阅读。'}重复导入同一分享包会得到相同的库内容。</p>
+    ${result.plan.add.length ? `<div class="share-group"><h3>已写入（${result.plan.add.length}）</h3><ul class="share-list">${planList(result.plan.add)}</ul></div>` : ''}
+    ${result.plan.conflict.length ? `<div class="share-group"><h3>冲突保留原件（${result.plan.conflict.length}）</h3><ul class="share-list">${planList(result.plan.conflict)}</ul></div>` : ''}
+    ${result.plan.pending.length ? `<div class="share-group"><h3>待处理（${result.plan.pending.length}）</h3><ul class="share-list">${planList(result.plan.pending)}</ul></div>` : ''}
+    <div class="card-actions"><button type="button" class="btn btn-primary" data-ok>好</button></div>`;
+  document.body.append(dialog);
+  dialog.showModal();
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('[data-ok]').onclick = () => dialog.close();
+}
+
 // ----------------------------------------------------------------- graph --
 // 图谱 v0.1 (design doc §10): force-directed canvas. "hubs" mode = paper notes
 // radiating their claims (status-colored); "related" mode = claim↔claim network.
-
 let graphRuntime = null; // kept across re-renders of the same view so filter tweaks don't reset the layout
 let graphMode = 'hubs';
 
@@ -1856,7 +2111,7 @@ async function renderMain() {
   const isDetail = hash.startsWith('#/claim/') || hash.startsWith('#/note/') || hash === '#/new';
   document.body.classList.toggle('detail-view', isDetail);
   if (isDetail) { closeDrawer(); $('#sidebar').classList.add('hidden'); }
-  const navName = hash.startsWith('#/note/') || hash === '#/materials' ? 'materials' : hash.startsWith('#/claim/') || hash === '#/new' || hash === '#/claims' ? 'claims' : hash === '#/graph' ? 'graph' : 'queue';
+  const navName = hash.startsWith('#/note/') || hash === '#/materials' ? 'materials' : hash.startsWith('#/claim/') || hash === '#/new' || hash === '#/claims' ? 'claims' : hash === '#/graph' ? 'graph' : hash === '#/share' ? 'share' : 'queue';
   document.querySelectorAll('.nav a[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navName));
   if (hash.startsWith('#/claim/')) await renderDetail(decodeURIComponent(hash.slice(8)));
   else if (hash.startsWith('#/note/')) await renderNote(decodeURIComponent(hash.slice(7)));
@@ -1865,6 +2120,7 @@ async function renderMain() {
     if (isMobile()) $('#main').innerHTML = '<div class="empty-state">图谱视图暂未适配移动端，请在桌面查看。</div>';
     else renderGraph();
   } else if (hash === '#/claims') renderClaims();
+  else if (hash === '#/share') await renderShare();
   else if (hash === '#/queue') await renderQueue();
   else await renderMaterials();
   if (version === renderVersion) restoreScroll();

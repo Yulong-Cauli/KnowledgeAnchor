@@ -26,6 +26,19 @@ import {
 } from './lib/ka-lib.mjs';
 import { addDays, reviewCounts } from '../web/review.mjs';
 import { listNotes, searchCorpus, resolveResource, relatedClaims, claimSearchText } from './lib/materials.mjs';
+import {
+  MAX_IMPORT_UPLOAD,
+  analyzeExport,
+  applyImport,
+  buildSharePackage,
+  buildZip,
+  planImport,
+  stageImport,
+  takeStaged,
+  dropStaged,
+  validateShareArchive,
+  verifyPackageSelfContained,
+} from './lib/ka-share.mjs';
 
 const WEB_DIR = path.join(APP_ROOT, 'web');
 const REVIEW_INTERVAL_DAYS = 90;
@@ -357,6 +370,144 @@ function readJsonBody(req) {
   });
 }
 
+// Binary upload for share packages (the browser sends the raw file bytes).
+function readRawBody(req, limitBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limitBytes) {
+        reject(Object.assign(new Error('request body too large'), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+// ------------------------------------------------------ share (export/import) --
+
+function claimTitleOf(text) {
+  return text.match(/^title:\s*(.*)$/m)?.[1]?.replace(/^["']|["']$/g, '') ?? '';
+}
+
+function listShareCandidates() {
+  const notes = listNotes(ROOT).map((n) => ({ path: n.path, title: n.title, category: n.category, kind: n.kind }));
+  const { claims, errors } = loadClaimsFull();
+  if (errors.length) return { errors };
+  return {
+    errors: [],
+    notes,
+    claims: claims.map((c) => ({ id: c.data.id, title: c.data.title, status: c.data.status, stance: c.data.stance, tags: c.data.tags ?? [] })),
+  };
+}
+
+function uniqueExportPath(directory, base, extension) {
+  const stamp = today().replaceAll('-', '');
+  const time = new Date();
+  const clock = `${String(time.getHours()).padStart(2, '0')}${String(time.getMinutes()).padStart(2, '0')}${String(time.getSeconds()).padStart(2, '0')}`;
+  let candidate = `${base}-${stamp}-${clock}${extension}`;
+  for (let n = 2; fs.existsSync(path.join(directory, candidate)); n += 1) {
+    candidate = `${base}-${stamp}-${clock}-${n}${extension}`;
+  }
+  return candidate;
+}
+
+function handleShareExport(payload) {
+  const selection = {
+    notes: Array.isArray(payload.notes) ? payload.notes.filter((n) => typeof n === 'string') : [],
+    claims: Array.isArray(payload.claims) ? payload.claims.filter((c) => typeof c === 'string') : [],
+    extraNotes: Array.isArray(payload.extraNotes) ? payload.extraNotes.filter((n) => typeof n === 'string') : [],
+    extraClaims: Array.isArray(payload.extraClaims) ? payload.extraClaims.filter((c) => typeof c === 'string') : [],
+    evidence: Array.isArray(payload.evidence) ? payload.evidence.filter((n) => typeof n === 'string') : [],
+  };
+  if (!selection.notes.length && !selection.claims.length) {
+    return { status: 400, body: { error: '请至少勾选一条笔记或一个 Claim。' } };
+  }
+  const built = buildSharePackage(ROOT, selection);
+  if (built.error) return { status: 400, body: { error: built.error } };
+  const zip = buildZip(built.entries);
+  const reopened = validateShareArchive(zip);
+  if (reopened.errors?.length) {
+    return { status: 500, body: { error: '导出包未通过导入端自检，已取消保存。', details: reopened.errors } };
+  }
+  const dependencyProblems = verifyPackageSelfContained(reopened.files);
+  if (dependencyProblems.length) {
+    return { status: 500, body: { error: '导出包依赖自检未通过，已取消保存。', details: dependencyProblems } };
+  }
+  const exportsDir = path.join(ROOT, 'exports');
+  fs.mkdirSync(exportsDir, { recursive: true });
+  const filename = uniqueExportPath(exportsDir, 'ka-share', '.ka');
+  const target = path.join(exportsDir, filename);
+  const tmp = `${target}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, zip, { flag: 'wx' });
+    fs.renameSync(tmp, target);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    return { status: 500, body: { error: `保存分享包失败: ${error.message}` } };
+  }
+  return {
+    status: 200,
+    body: {
+      file: filename,
+      path: target,
+      bytes: zip.length,
+      items: built.items.length,
+      files: built.manifest.files.length,
+      pending: built.pending,
+      warnings: built.warnings,
+    },
+  };
+}
+
+function shareImportPreview(buffer) {
+  const checked = validateShareArchive(buffer);
+  if (checked.errors?.length) return { status: 400, body: { error: '分享包校验未通过，整包拒绝。', details: checked.errors } };
+  const { claims, errors } = loadClaimsFull();
+  if (errors.length) return { status: 400, body: { error: '当前 claims 目录无法读取，先修复后再导入。', details: errors } };
+  const plan = planImport(ROOT, checked, claims);
+  const stageId = stageImport(buffer);
+  const items = checked.manifest.items.map((item) => ({
+    ...item,
+    title: item.type === 'claim' ? claimTitleOf(checked.files.find((f) => f.name === item.path).data.toString('utf8')) : null,
+  }));
+  return {
+    status: 200,
+    body: {
+      stageId,
+      items,
+      counts: { files: checked.manifest.files.length, add: plan.add.length, skip: plan.skip.length, conflict: plan.conflict.length, pending: plan.pending.length },
+      plan,
+    },
+  };
+}
+
+function shareImportApply(payload) {
+  const staged = takeStaged(payload.stageId);
+  if (!staged) return { status: 404, body: { error: '没有找到这份待导入的分享包（可能已过期或已导入），请重新选择文件。' } };
+  const checked = validateShareArchive(staged.buffer);
+  if (checked.errors?.length) return { status: 400, body: { error: '分享包校验未通过。', details: checked.errors } };
+  const { claims, errors } = loadClaimsFull();
+  if (errors.length) return { status: 400, body: { error: '当前 claims 目录无法读取，先修复后再导入。', details: errors } };
+  const result = applyImport(ROOT, checked, claims, { loadClaims: loadAt, buildIndex: indexAt });
+  dropStaged(payload.stageId); // consumed: a repeat apply must not re-write
+  const plan = result.plan;
+  return {
+    status: 200,
+    body: {
+      written: result.written,
+      counts: { add: plan.add.length, skip: plan.skip.length, conflict: plan.conflict.length, pending: plan.pending.length },
+      plan,
+      indexError: result.indexError,
+    },
+  };
+}
+
 function getMeta() {
   const { claims, errors } = loadClaims();
   const counts = { asserted: 0, verified: 0, refuted: 0, stale: 0 };
@@ -521,6 +672,42 @@ async function handleApi(req, res, url) {
       'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
       'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'" });
     res.end(fs.readFileSync(resolved.abs));
+    return;
+  }
+
+  if (method === 'GET' && pathname === '/api/share/list') {
+    const candidates = listShareCandidates();
+    if (candidates.errors?.length) { sendError(res, 500, 'claims directory failed to load', candidates.errors); return; }
+    sendJson(res, 200, { notes: candidates.notes, claims: candidates.claims });
+    return;
+  }
+
+  if (method === 'POST' && pathname === '/api/share/preview') {
+    const body = await readJsonBody(req);
+    const report = analyzeExport(ROOT, body);
+    sendJson(res, 200, report);
+    return;
+  }
+
+  if (method === 'POST' && pathname === '/api/share/export') {
+    const body = await readJsonBody(req);
+    const result = handleShareExport(body);
+    sendJson(res, result.status, result.body);
+    return;
+  }
+
+  if (method === 'POST' && pathname === '/api/share/import/preview') {
+    const buffer = await readRawBody(req, MAX_IMPORT_UPLOAD);
+    if (!buffer.length) { sendError(res, 400, '请求体为空，请选择要导入的 .ka / .zip 文件。'); return; }
+    const result = shareImportPreview(buffer);
+    sendJson(res, result.status, result.body);
+    return;
+  }
+
+  if (method === 'POST' && pathname === '/api/share/import/apply') {
+    const body = await readJsonBody(req);
+    const result = shareImportApply(body);
+    sendJson(res, result.status, result.body);
     return;
   }
 
