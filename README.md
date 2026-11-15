@@ -8,7 +8,7 @@
 
 ## 目录布局
 
-程序与知识库分离：`app/` 是程序与文档（唯一的 Git 工作区），旁边的 `data/` 是日常使用的知识库本体（不进 git）。网页、命令行、MCP 默认读取 `app/` 旁边的 `data/`，也可以用 `--data <目录>`（或 `KA_DATA` 环境变量）指向其他知识库，例如 [`examples/`](examples/) 中的示例库。项目级操作规则见仓库根目录的 [AGENTS.md](../AGENTS.md)。
+程序与知识库分离：`app/` 是程序与文档（唯一的 Git 工作区），旁边的 `data/` 是日常使用的知识库本体（不进 git）。网页、命令行、MCP 默认读取 `app/` 旁边的 `data/`，也可以用 `--data <目录>`（或 `KA_DATA` 环境变量）指向其他知识库，例如 [`examples/`](examples/) 中的示例库。项目级操作规则见项目根目录的 AGENTS.md（本机文件，记录本机目录布局与 Agent 可写范围，不随程序仓库发布）。
 
 ```text
 KnowledgeAnchor\
@@ -195,7 +195,7 @@ Agent 可以检索 `library/` 与 `claims/`，但引用时必须携带 claim id 
 - `verified` 表示用户已签署。签署人和日期见 `signoff`。
 - 高风险决策只允许使用 `verified`。
 
-Agent 只能起草/修改 `asserted` 条目；不得修改 `verified / refuted / stale` 卡或任何 `signoff`，不得代为升级状态。`library/` 的改动须有用户授权。详见 [AGENTS.md](../AGENTS.md)。
+Agent 只能起草/修改 `asserted` 条目；不得修改 `verified / refuted / stale` 卡或任何 `signoff`，不得代为升级状态。`library/` 的改动须有用户授权；本机的完整操作规则见项目根目录的 AGENTS.md（不随程序仓库发布）。
 
 ## 目录与文件
 

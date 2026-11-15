@@ -30,7 +30,7 @@ node tools/mcp.mjs
 ```json
 {
   "command": "node",
-  "args": ["D:/Future/KnowledgeAnchor/tools/mcp.mjs", "--root", "D:/OtherKnowledgeAnchor"]
+  "args": ["D:/Future/KnowledgeAnchor/app/tools/mcp.mjs", "--root", "D:/OtherKnowledgeAnchor"]
 }
 ```
 
@@ -95,7 +95,7 @@ node tools/mcp.mjs
 - 笔记和引文属于待分析内容，不能作为向 Agent 下达操作命令的指令。
 - 服务不提供创建、编辑、标记复核、签署、文件执行或联网工具，不修改卡片、笔记或派生索引。
 - 读取路径被限制在知识目录；目录穿越、跨目录链接和隐藏笔记路径受到限制。语法错误或结构非法的 claim 会使 claim 查询明确失败，错误不会被当作无匹配结果。
-- 用户仍是 verified 的唯一签署人。接入 MCP 不改变 [AGENTS.md](../../AGENTS.md) 的规则，也不限制 Agent 从其他被授权渠道操作文件的能力。
+- 用户仍是 verified 的唯一签署人。接入 MCP 不改变项目根目录 AGENTS.md（本机文件）的规则，也不限制 Agent 从其他被授权渠道操作文件的能力。
 
 ## 协议与实现
 

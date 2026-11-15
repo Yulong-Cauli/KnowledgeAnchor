@@ -41,7 +41,7 @@
 * { box-sizing: border-box; }
 
 /* Theme-aware scrollbars: the default dark-mode scrollbar is a wide light-grey
-   block that squeezes the tag list (tmp_docs/TODO.md #4). Thin, token-colored. */
+   block that squeezes the tag list (docs/local/archive/TODO.md #4). Thin, token-colored. */
 * {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--text-muted) 45%, transparent) transparent;
@@ -508,7 +508,7 @@ input, textarea, select { font: inherit; color: inherit; }
   color: var(--text-muted);
 }
 
-/* Markdown inside quote blocks / scope / falsifiers (tmp_docs/TODO.md #3):
+/* Markdown inside quote blocks / scope / falsifiers (docs/local/archive/TODO.md #3):
    renderMarkdown output needs tighter rhythm than a full article body. */
 .md-quote { font-size: 14px; }
 .md-quote p { margin: 0 0 6px; }
