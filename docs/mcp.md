@@ -4,7 +4,7 @@
 
 ## 启动与客户端配置
 
-运行环境：Node.js 18 或以上；本次开发检查使用 Node.js 24。服务默认读取 `app/` 旁边的 `data/` 知识库，不依赖客户端的工作目录；可用 `--root` 指向其他知识库。
+运行环境：Node.js 18 或以上；本次开发检查使用 Node.js 24。服务默认读取程序目录旁边的 `data/` 知识库（本机项目布局中即 `app/` 旁的 `data/`），不依赖客户端的工作目录；可用 `--root` 指向其他知识库。
 
 ```bash
 node tools/mcp.mjs
@@ -12,14 +12,14 @@ node tools/mcp.mjs
 
 直接在终端运行时会安静地等待 MCP 请求，这是正常行为。通常由 Agent 客户端启动这个进程，不需要手工常驻运行。标准输出只承载协议消息，诊断信息走标准错误。
 
-支持 `mcpServers` 配置格式的客户端可参考以下配置；不同客户端的外层配置格式可能不同，核心是 `command` 与 `args`：
+支持 `mcpServers` 配置格式的客户端可参考以下配置；不同客户端的外层配置格式可能不同，核心是 `command` 与 `args`。`<程序目录>` 指本仓库的检出位置（GitHub 克隆后的根目录；本机项目布局中为 `app/`，如 `D:/Future/KnowledgeAnchor/app`）：
 
 ```json
 {
   "mcpServers": {
     "knowledgeanchor": {
       "command": "node",
-      "args": ["D:/Future/KnowledgeAnchor/app/tools/mcp.mjs"]
+      "args": ["<程序目录>/tools/mcp.mjs"]
     }
   }
 }
@@ -30,7 +30,7 @@ node tools/mcp.mjs
 ```json
 {
   "command": "node",
-  "args": ["D:/Future/KnowledgeAnchor/app/tools/mcp.mjs", "--root", "D:/OtherKnowledgeAnchor"]
+  "args": ["<程序目录>/tools/mcp.mjs", "--root", "D:/OtherKnowledgeAnchor"]
 }
 ```
 

@@ -8,7 +8,7 @@
 
 ## 目录布局
 
-程序与知识库分离：`app/` 是程序与文档（唯一的 Git 工作区），旁边的 `data/` 是日常使用的知识库本体（不进 git）。网页、命令行、MCP 默认读取 `app/` 旁边的 `data/`，也可以用 `--data <目录>`（或 `KA_DATA` 环境变量）指向其他知识库，例如 [`examples/`](examples/) 中的示例库。项目级操作规则见项目根目录的 AGENTS.md（本机文件，记录本机目录布局与 Agent 可写范围，不随程序仓库发布）。
+程序与知识库分离：GitHub 仓库承载的就是下方 `app/` 的内容（程序与文档）；旁边的 `data/` 是日常使用的知识库本体（不进 git，不在仓库中）。网页、命令行、MCP 默认读取 `app/` 旁边的 `data/`，也可以用 `--data <目录>`（或 `KA_DATA` 环境变量）指向其他知识库，例如 [`examples/`](examples/) 中的示例库。项目级操作规则见项目根目录的 AGENTS.md（本机文件，记录本机目录布局与 Agent 可写范围，不随程序仓库发布）。
 
 ```text
 KnowledgeAnchor\
@@ -33,14 +33,30 @@ KnowledgeAnchor\
 
 ## 快速开始
 
-需要本机安装 Node.js。服务端仅使用 Node.js 内置模块；前端渲染库已固定版本并本地托管，无需安装 npm 依赖、无需构建或运行时 CDN。在 `app/` 目录运行：
+需要本机安装 Node.js（18 或以上）。服务端仅使用 Node.js 内置模块；前端渲染库已固定版本并本地托管，无需安装 npm 依赖、无需构建或运行时 CDN。
+
+从 GitHub 克隆后，先在仓库根目录（即本文件所在目录）用自带示例库试一下：
+
+```bash
+git clone https://github.com/Yulong-Cauli/KnowledgeAnchor.git
+cd KnowledgeAnchor
+node tools/ka.mjs validate --data examples/demo
+node tools/serve.mjs --data examples/demo --readonly
+```
+
+程序默认从**本目录旁边的 `data/`** 读取知识库——它在仓库之外，不受任何 git 操作影响。开始使用二选一：
+
+- 把示例库复制过去试用编辑与导入导出：`cp -r examples/demo ../data`（Windows 命令提示符：`xcopy /E /I /H examples\demo ..\data`）；
+- 或建立空库（只需两个子目录）：`mkdir -p ../data/claims ../data/library`。
+
+对默认 `data/` 库操作时去掉 `--data` 参数：
 
 ```bash
 node tools/ka.mjs validate
 node tools/serve.mjs
 ```
 
-打开 [http://127.0.0.1:4780/](http://127.0.0.1:4780/)，默认进入资料页。服务默认只监听本机，可在启动终端按 `Ctrl+C` 停止。
+打开 [http://127.0.0.1:4780/](http://127.0.0.1:4780/)，默认进入资料页。服务默认只监听本机，可在启动终端按 `Ctrl+C` 停止。在本机项目布局中（知识库与程序并排放置），上述命令在 `app/` 目录内运行，`data/` 在项目根目录下；下文与示例中的 `library/`、`claims/` 等路径均相对知识库根。
 
 仅浏览时使用只读模式：
 
@@ -48,7 +64,7 @@ node tools/serve.mjs
 node tools/serve.mjs --readonly
 ```
 
-可通过 `--port 4781` 更换端口，通过 `--host <本机可访问的地址>` 指定监听地址，通过 `--data <目录>` 指定其他知识库。新用户可以建立空库（只需 `claims/` 与 `library/` 目录），也可以把 [`examples/`](examples/) 中的示例复制到 `data/` 试用编辑和导入导出。手机访问需要服务监听手机可达的地址，并放通对应网络与端口；建议另开只读实例，例如在受信任的局域网或私有网络中运行：
+可通过 `--port 4781` 更换端口，通过 `--host <本机可访问的地址>` 指定监听地址，通过 `--data <目录>` 指定其他知识库。手机访问需要服务监听手机可达的地址，并放通对应网络与端口；建议另开只读实例，例如在受信任的局域网或私有网络中运行：
 
 ```bash
 node tools/serve.mjs --host 0.0.0.0 --port 4781 --readonly
