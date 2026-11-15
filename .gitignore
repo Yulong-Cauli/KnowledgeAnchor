@@ -1,0 +1,19 @@
+# Ignore system files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Ignore temporary files
+*.tmp
+*.log
+
+# Runtime logs (created on demand)
+logs/
+
+# Local planning and internal design records (not published)
+docs/local/
+
+# Editor state
+.obsidian/
+# Derived per-library index (always regenerable via ka.mjs index)
+index/

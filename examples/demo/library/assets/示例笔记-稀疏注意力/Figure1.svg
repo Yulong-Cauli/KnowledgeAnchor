@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="200" viewBox="0 0 640 200">
+  <rect width="640" height="200" fill="#fafbfc"/>
+  <text x="20" y="30" font-size="16" font-family="sans-serif" fill="#24292f">DoorDoor 合并流程（示例自绘图）</text>
+  <g font-family="sans-serif" font-size="13">
+    <rect x="20" y="60" width="130" height="50" rx="6" fill="#dbeafe" stroke="#3b82f6"/>
+    <text x="85" y="90" text-anchor="middle" fill="#1e3a8a">token 序列 n</text>
+    <rect x="200" y="60" width="130" height="50" rx="6" fill="#fef3c7" stroke="#d97706"/>
+    <text x="265" y="90" text-anchor="middle" fill="#78350f">相似度合并 n/2</text>
+    <rect x="380" y="60" width="130" height="50" rx="6" fill="#dcfce7" stroke="#16a34a"/>
+    <text x="445" y="90" text-anchor="middle" fill="#14532d">稀疏注意力</text>
+    <rect x="20" y="140" width="490" height="34" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+    <text x="265" y="162" text-anchor="middle" fill="#334155">开销 O(n²) → O(n²/m² + n log n)（论文推导，示例）</text>
+    <line x1="150" y1="85" x2="200" y2="85" stroke="#475569" marker-end="url(#a1)"/>
+    <line x1="330" y1="85" x2="380" y2="85" stroke="#475569" marker-end="url(#a1)"/>
+    <defs>
+      <marker id="a1" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+        <path d="M0,0 L6,3 L0,6 z" fill="#475569"/>
+      </marker>
+    </defs>
+  </g>
+</svg>

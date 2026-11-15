@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="170" viewBox="0 0 640 170">
+  <rect width="640" height="170" fill="#fafbfc"/>
+  <text x="20" y="28" font-size="16" font-family="sans-serif" fill="#24292f">两层结构与信任等级（示例自绘图）</text>
+  <g font-family="sans-serif" font-size="13">
+    <rect x="20" y="50" width="270" height="90" rx="6" fill="#eff6ff" stroke="#3b82f6"/>
+    <text x="155" y="75" text-anchor="middle" fill="#1e3a8a">library/（L1 来源层）</text>
+    <text x="155" y="98" text-anchor="middle" fill="#334155">论文笔记 · 教材 · 通用笔记</text>
+    <text x="155" y="120" text-anchor="middle" fill="#64748b">记录“来源说了什么”</text>
+    <rect x="350" y="50" width="270" height="90" rx="6" fill="#f0fdf4" stroke="#16a34a"/>
+    <text x="485" y="75" text-anchor="middle" fill="#14532d">claims/（L2/L3 判决层）</text>
+    <text x="485" y="98" text-anchor="middle" fill="#334155">asserted → verified / refuted / stale</text>
+    <text x="485" y="120" text-anchor="middle" fill="#64748b">记录“敢不敢据此行动”</text>
+    <line x1="290" y1="95" x2="350" y2="95" stroke="#475569" marker-end="url(#a2)"/>
+    <defs>
+      <marker id="a2" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+        <path d="M0,0 L6,3 L0,6 z" fill="#475569"/>
+      </marker>
+    </defs>
+  </g>
+</svg>
