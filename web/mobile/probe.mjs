@@ -404,7 +404,7 @@ function environment() {
     `视口：${innerWidth}×${innerHeight} css px @${devicePixelRatio}x · 可视视口 ${Math.round(visualViewport.width)}×${Math.round(visualViewport.height)}`
       + ` · 屏幕 ${screen.width}×${screen.height}`,
     `全屏对话框：${live.dialog || '未测'} · 安全区 上/右/下/左：`
-      + ['Top', 'Right', 'Bottom', 'Left'].map((side) => style.getPropertyValue(`padding${side}`)).join('/'),
+      + ['Top', 'Right', 'Bottom', 'Left'].map((side) => style['padding' + side]).join('/'),
     `安全上下文：${isSecureContext ? '是' : '否'} · 存储：${live.estimate
       ? `已用 ${mib(live.estimate.usage)}，配额 ${mib(live.estimate.quota)}` : '无法估计'}`,
     `UA：${navigator.userAgent}`,
