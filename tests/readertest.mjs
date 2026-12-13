@@ -9,6 +9,13 @@ const figureHtml = r.render('![plot](../experiments/example/profile/figures/plot
 assert.match(figureHtml, /<img src="\/api\/resource\?path=experiments%2Fexample%2Fprofile%2Ffigures%2Fplot\.png"/);
 assert.equal(resolveLink('../experiments/example/results/plot.png', figureSource), null);
 assert.equal(resolveLink('../experiments/example/figures/results.json', figureSource), null);
+const resultLink = resolveLink('experiments/复算%20示例/results/metrics.json');
+assert.equal(resultLink.kind, 'resource');
+assert.equal(new URL(resultLink.href, 'http://localhost').searchParams.get('path'), 'experiments/复算 示例/results/metrics.json');
+const punctuationLink = resolveLink('experiments/run%231/results/50%25.csv');
+assert.equal(punctuationLink.path, 'experiments/run#1/results/50%.csv');
+assert.equal(new URL(punctuationLink.href, 'http://localhost').searchParams.get('path'), 'experiments/run%231/results/50%25.csv');
+assert.equal(resolveLink('experiments/example/checkpoints/run/results/metrics.json'), null);
 // Old GitHub raw asset URLs of this project resolve to their checked-in local
 // counterparts (offline reading); tables survive rendering. Synthetic note, no
 // dependency on any personal library content.

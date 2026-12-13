@@ -94,12 +94,11 @@ export function createKnowledgeTools({ root = ROOT, today = todayString } = {}) 
     return {
       id: d.id, title: d.title, status: d.status, stance: d.stance, scope: d.scope,
       tags: d.tags ?? [], path: card.rel, note: d.note ?? null, paper: d.paper ?? null,
-      review_due: d.review_due ?? null, version: versionOf(card.text),
+      version: versionOf(card.text),
       usage: {
         label: { asserted: '未签署', verified: '用户已签署，仍须检查 scope 与原证据',
           refuted: '已标为被推翻，不作为正向决策依据', stale: '已标为过期，需用户复核' }[d.status],
         decision_candidate: d.status === 'verified',
-        review_due_now: Boolean(d.status !== 'verified' && d.review_due && d.review_due <= today()),
         evidence_revalidated: false,
       },
     };

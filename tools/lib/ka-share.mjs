@@ -6,7 +6,7 @@
 //   library/**               notes + readable attachments (md/pdf/images)
 //   claims/claim-*.md        complete claim cards, byte-for-byte
 //   nightshift/*.md          only evidence files the sender explicitly approved
-//   experiments/**/figures/* only chart images the reader already serves
+//   experiments/**           figures and explicitly approved result files
 //
 // `items` lists exactly what the user selected (notes and claims); every other
 // packaged file is an attachment pulled in automatically or a dependency the
@@ -17,6 +17,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import { parseFrontmatter } from './ka-lib.mjs';
+import { normalizeSource, resolveResource } from './materials.mjs';
+import { experimentArtifactKind } from '../../web/experiment-artifacts.mjs';
 
 export const SHARE_FORMAT = 'knowledgeanchor-share';
 export const SHARE_VERSION = 1;
@@ -30,8 +33,8 @@ const STAGE_TTL_MS = 30 * 60 * 1000;
 // Reader-allowed file types per layer (mirrors materials.mjs / reader.mjs).
 const LIBRARY_FILE_RE = /\.(md|pdf|png|jpe?g|gif|svg|webp|avif|bmp)$/iu;
 const NIGHTSHIFT_FILE_RE = /\.md$/iu;
-const FIGURE_RE = /^experiments\/[^/]+\/(?:[^/]+\/)*figures\/[^/]+\.(png|jpe?g|gif|svg|webp|avif|bmp)$/iu;
 const CLAIM_FILE_RE = /^claims\/claim-[a-z\d-]+\.md$/iu;
+const EVIDENCE_LAYERS = ['library', 'claims', 'nightshift', 'experiments'];
 
 const OWN_RAW_ASSET_RE = /^https:\/\/raw\.githubusercontent\.com\/Yulong-Cauli\/KnowledgeAnchor\/main\/(library\/assets\/[^\s)#]+)$/iu;
 
@@ -44,8 +47,7 @@ export function classifySharePath(rel) {
   if (CLAIM_FILE_RE.test(clean)) return 'claim';
   if (clean.startsWith('library/') && LIBRARY_FILE_RE.test(clean)) return 'library';
   if (clean.startsWith('nightshift/') && NIGHTSHIFT_FILE_RE.test(clean)) return 'nightshift';
-  if (FIGURE_RE.test(clean)) return 'figure';
-  return null;
+  return experimentArtifactKind(clean);
 }
 
 function safePackagePath(raw) {
@@ -220,8 +222,9 @@ function sha256(data) {
 
 function extractUrls(text) {
   const urls = [];
-  for (const match of text.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)/gu)) urls.push({ raw: match[1], kind: 'image' });
-  for (const match of text.matchAll(/(^|[^!])\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)/gu)) urls.push({ raw: match[2], kind: 'link' });
+  for (const match of text.matchAll(/(!?)\[[^\]]*\]\(\s*(?:<([^<>\r\n]+)>|([^)\s<>]+))[^)]*\)/gu)) {
+    urls.push({ raw: match[2] ?? match[3], kind: match[1] ? 'image' : 'link' });
+  }
   for (const match of text.matchAll(/<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/giu)) urls.push({ raw: match[1] ?? match[2], kind: 'image' });
   return urls;
 }
@@ -251,7 +254,7 @@ export function resolveNoteReference(value, notePath) {
   if (target.startsWith('library/') && target.endsWith('.md')) return { target, role: 'note-link' };
   if (target.startsWith('library/') && LIBRARY_FILE_RE.test(target)) return { target, role: 'attachment' };
   if (target.startsWith('nightshift/') && NIGHTSHIFT_FILE_RE.test(target)) return { target, role: 'nightshift-ref' };
-  if (FIGURE_RE.test(target)) return { target, role: 'attachment' };
+  if (experimentArtifactKind(target) === 'figure') return { target, role: 'attachment' };
   return null;
 }
 
@@ -302,44 +305,23 @@ function listClaimFiles(root) {
   return files;
 }
 
-function parseInlineList(text) {
-  const value = text.trim();
-  if (!value || value === '[]') return [];
-  if (!value.startsWith('[') || !value.endsWith(']')) return [];
-  return value.slice(1, -1).split(',').map((item) => item.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
-}
-
-// Minimal frontmatter probe of a claim card: id/note/evidence sources/related.
-// The full parser (ka-lib) stays authoritative for writing; this only feeds
-// dependency analysis and is always followed by a whole-set validation.
 function claimDependencies(text) {
-  const lines = text.split(/\r?\n/);
-  if (lines[0]?.trim() !== '---') return null;
-  const end = lines.findIndex((line, i) => i > 0 && line.trim() === '---');
-  if (end === -1) return null;
-  const data = { evidence: [], related: [] };
-  let section = null;
-  for (const line of lines.slice(1, end)) {
-    const top = line.match(/^([A-Za-z_-]+):\s*(.*)$/);
-    if (top) {
-      section = ['evidence', 'related', 'falsifiers'].includes(top[1]) ? top[1] : null;
-      if (['note', 'paper', 'id'].includes(top[1])) data[top[1]] = top[2].trim().replace(/^["']|["']$/g, '');
-      if (top[1] === 'related') data.related.push(...parseInlineList(top[2]));
-      continue;
-    }
-    const item = line.match(/^\s*-\s+(.*)$/);
-    if (!item) continue;
-    if (section === 'related') data.related.push(item[1].trim().replace(/^["']|["']$/g, ''));
-    if (section === 'evidence') {
-      const source = item[1].match(/^source:\s*(.*)$/);
-      if (source) data.evidence.push({ source: source[1].trim().replace(/^["']|["']$/g, '') });
-    }
-  }
-  return data;
+  try {
+    const { id, note, evidence, related = [] } = parseFrontmatter(text);
+    if (typeof id !== 'string' || (note !== undefined && typeof note !== 'string')) return null;
+    if (!Array.isArray(evidence) || evidence.some((item) => typeof item?.source !== 'string')) return null;
+    if (!Array.isArray(related) || related.some((item) => typeof item !== 'string')) return null;
+    return { id, note, evidence, related };
+  } catch { return null; }
 }
 
-function isLocalSource(source) {
-  return typeof source === 'string' && /^(library|claims|nightshift)\//u.test(source.split('#')[0]);
+function localEvidencePath(source) {
+  return normalizeSource(source, EVIDENCE_LAYERS)?.path
+    ?? (/^(library|claims|nightshift|experiments)\//u.test(source) ? source.split('#')[0] : null);
+}
+
+function resolveEvidenceFile(root, relativePath) {
+  return resolveResource(root, relativePath.split('/').map(encodeURIComponent).join('/'), EVIDENCE_LAYERS);
 }
 
 // --------------------------------------------------------- export planning --
@@ -387,9 +369,10 @@ export function analyzeExport(root, { notes = [], claims = [] } = {}) {
     const note = data.note?.split('#')[0];
     if (note?.startsWith('library/')) report.suggestions.notes.push({ path: note, reason: 'Claim 来源笔记', required: true, from: id });
     for (const item of data.evidence ?? []) {
-      if (!isLocalSource(item.source)) continue;
-      const clean = item.source.split('#')[0];
-      if (clean.startsWith('nightshift/')) report.suggestions.evidence.push({ path: clean, reason: '证据文件（核查材料）', required: true, from: id });
+      const clean = localEvidencePath(item.source);
+      if (!clean) continue;
+      if (clean.startsWith('experiments/')) report.suggestions.evidence.push({ path: clean, reason: '实验结果', required: true, from: id });
+      else if (clean.startsWith('nightshift/')) report.suggestions.evidence.push({ path: clean, reason: '证据文件（核查材料）', required: true, from: id });
       else if (clean.startsWith('claims/')) report.suggestions.claims.push({ id: path.basename(clean, '.md'), reason: '证据引用卡', required: true, from: id });
       else if (clean.endsWith('.md')) report.suggestions.notes.push({ path: clean, reason: '证据来源笔记', required: true, from: id });
       else {
@@ -436,9 +419,11 @@ export function analyzeExport(root, { notes = [], claims = [] } = {}) {
       report.suggestions.notes.push({ path: note, reason: `关联卡 ${id} 的来源笔记`, required: true, from: id });
     }
     for (const item of card.data.evidence ?? []) {
-      if (!isLocalSource(item.source)) continue;
-      const clean = item.source.split('#')[0];
-      if (clean.startsWith('nightshift/')) {
+      const clean = localEvidencePath(item.source);
+      if (!clean) continue;
+      if (clean.startsWith('experiments/')) {
+        report.suggestions.evidence.push({ path: clean, reason: `关联卡 ${id} 的实验结果`, required: true, from: id });
+      } else if (clean.startsWith('nightshift/')) {
         report.suggestions.evidence.push({ path: clean, reason: `关联卡 ${id} 的证据文件（核查材料）`, required: true, from: id });
       } else if (clean.startsWith('claims/')) {
         closureQueue.push(path.basename(clean, '.md'));
@@ -509,8 +494,8 @@ export function buildSharePackage(root, { notes = [], claims = [], extraNotes = 
     if (files.has(target)) return;
     const kind = classifySharePath(target);
     if (kind !== 'library' && kind !== 'figure') return;
-    const abs = path.join(root, target);
-    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) { warnings.push(`附件缺失: ${target}`); return; }
+    const abs = kind === 'figure' ? resolveEvidenceFile(root, target)?.abs : path.join(root, target);
+    if (!abs || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) { warnings.push(`附件缺失: ${target}`); return; }
     files.set(target, fs.readFileSync(abs));
   };
 
@@ -518,11 +503,16 @@ export function buildSharePackage(root, { notes = [], claims = [], extraNotes = 
   for (const notePath of extraNotes) addNote(notePath);
   for (const id of claims) if (!addClaim(id)) return { error: `所选 Claim 不可打包: ${id}` };
   for (const id of extraClaims) addClaim(id);
+  const approvedEvidence = new Set();
   for (const target of evidence ?? []) {
-    if (classifySharePath(target) !== 'nightshift') return { error: `只接受 nightshift/ 下的 .md 证据文件: ${target}` };
-    const abs = path.join(root, target);
-    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) { warnings.push(`证据文件缺失: ${target}`); continue; }
-    files.set(target, fs.readFileSync(abs));
+    const kind = classifySharePath(target);
+    if (safePackagePath(target).error || !['nightshift', 'experiment-evidence', 'figure'].includes(kind)) {
+      return { error: `不支持的证据文件路径: ${target}` };
+    }
+    const resource = resolveEvidenceFile(root, target);
+    if (!resource) { warnings.push(`证据文件缺失或不可读取: ${target}`); continue; }
+    files.set(target, fs.readFileSync(resource.abs));
+    approvedEvidence.add(target);
   }
 
   // Evidence attachments of packaged claims (non-note local files, e.g. a PDF
@@ -530,9 +520,8 @@ export function buildSharePackage(root, { notes = [], claims = [], extraNotes = 
   for (const id of packagedClaims) {
     const data = claimDependencies(readClaimText(id));
     for (const item of data?.evidence ?? []) {
-      if (!isLocalSource(item.source)) continue;
-      const clean = item.source.split('#')[0];
-      if (!clean.endsWith('.md')) addAttachment(clean);
+      const clean = localEvidencePath(item.source);
+      if (clean?.startsWith('library/') && !clean.endsWith('.md')) addAttachment(clean);
     }
   }
   // Auto-attachments referenced by every packaged note.
@@ -551,9 +540,10 @@ export function buildSharePackage(root, { notes = [], claims = [], extraNotes = 
     const notePath = data.note?.split('#')[0];
     if (notePath?.startsWith('library/') && !packagedNotes.has(notePath)) reasons.push(`来源笔记未随包: ${notePath}`);
     for (const item of data.evidence ?? []) {
-      if (!isLocalSource(item.source)) continue;
-      const clean = item.source.split('#')[0];
-      if (clean.startsWith('nightshift/') && !files.has(clean)) reasons.push(`证据文件未随包: ${clean}`);
+      const clean = localEvidencePath(item.source);
+      if (!clean) continue;
+      if (clean.startsWith('experiments/') && !approvedEvidence.has(clean)) reasons.push(`实验结果未确认随包或不可读取: ${clean}`);
+      else if (clean.startsWith('nightshift/') && !files.has(clean)) reasons.push(`证据文件未随包: ${clean}`);
       else if (clean.startsWith('library/') && !files.has(clean)) reasons.push(`证据文件未随包: ${clean}`);
       else if (clean.startsWith('claims/') && !packagedClaims.has(path.basename(clean, '.md'))) reasons.push(`证据卡未随包: ${path.basename(clean, '.md')}`);
     }
@@ -630,8 +620,8 @@ export function verifyPackageSelfContained(files) {
     const notePath = data.note?.split('#')[0];
     if (notePath?.startsWith('library/') && !byPath.has(notePath)) problems.push(`${name}: 来源笔记未随包 ${notePath}`);
     for (const item of data.evidence ?? []) {
-      if (!isLocalSource(item.source)) continue;
-      const clean = item.source.split('#')[0];
+      const clean = localEvidencePath(item.source);
+      if (!clean) continue;
       if (!byPath.has(clean)) problems.push(`${name}: 证据文件未随包 ${clean}`);
     }
     for (const related of data.related ?? []) {
@@ -680,7 +670,7 @@ export function validateShareArchive(buffer) {
     const entry = byPath.get(file.path);
     if (!entry) return { errors: [...errors, `清单中的文件在包内不存在: ${file.path}`] };
     if (!classifySharePath(file.path)) {
-      return { errors: [...errors, `包内路径越界（只允许 library/、claims/ 卡片、nightshift/ 与实验 figures/）: ${file.path}`] };
+      return { errors: [...errors, `包内文件越界或类型不受支持: ${file.path}`] };
     }
     if (entry.data.length !== file.bytes) return { errors: [...errors, `文件大小与清单不一致: ${file.path}`] };
     if (sha256(entry.data) !== file.sha256) return { errors: [...errors, `SHA-256 校验失败: ${file.path}`] };
@@ -706,10 +696,23 @@ function readReceiverFile(root, rel) {
   return fs.readFileSync(abs);
 }
 
+function isSafeExperimentDestination(root, relativePath) {
+  let target = root;
+  const parts = relativePath.split('/');
+  for (const [index, part] of parts.entries()) {
+    target = path.join(target, part);
+    const info = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (!info) return true;
+    if (info.isSymbolicLink()) return false;
+    if (index === parts.length - 1 ? !info.isFile() : !info.isDirectory()) return false;
+  }
+  return true;
+}
+
 // Compute the merge plan for a validated package against the receiver root.
 // `corpus` is the receiver's parsed claim list (loadClaimsFull result) so
 // related-id resolution matches the writer pipeline exactly.
-export function planImport(root, packageData, corpus) {
+export function planImport(root, packageData, corpus, failedArtifacts = new Set()) {
   const { manifest, files } = packageData;
   const byPath = new Map(files.map((f) => [f.name, f.data]));
   const claimTexts = new Map(); // 'claims/<id>.md' -> current receiver text
@@ -718,6 +721,10 @@ export function planImport(root, packageData, corpus) {
   const actions = new Map(); // path -> {action, kind}
   for (const file of manifest.files) {
     const kind = classifySharePath(file.path);
+    if (file.path.startsWith('experiments/') && (failedArtifacts.has(file.path) || !isSafeExperimentDestination(root, file.path))) {
+      actions.set(file.path, { action: 'blocked', kind });
+      continue;
+    }
     const current = claimTexts.get(file.path) ?? readReceiverFile(root, file.path);
     if (current === null) actions.set(file.path, { action: 'add', kind });
     else {
@@ -728,8 +735,10 @@ export function planImport(root, packageData, corpus) {
   // Receiver content after the merge (null = missing everywhere).
   const afterMerge = (target) => {
     const act = actions.get(target);
+    if (act?.action === 'blocked') return null;
     if (act?.action === 'add') return byPath.get(target) ?? null;
     if (act && act.action !== 'add') return claimTexts.get(target) ? Buffer.from(claimTexts.get(target), 'utf8') : readReceiverFile(root, target);
+    if (target.startsWith('experiments/') && (!experimentArtifactKind(target) || !isSafeExperimentDestination(root, target))) return null;
     return readReceiverFile(root, target) ?? byPath.get(target) ?? null;
   };
   const claimIdsAfter = new Set(corpus.map((card) => card.data.id));
@@ -742,6 +751,7 @@ export function planImport(root, packageData, corpus) {
   for (const [target, act] of actions) {
     if (act.action === 'skip') { plan.skip.push({ path: target, kind: act.kind }); continue; }
     if (act.action === 'conflict') { plan.conflict.push({ path: target, kind: act.kind }); continue; }
+    if (act.action === 'blocked') { plan.pending.push({ path: target, kind: act.kind, reasons: ['实验结果路径不可写入'] }); continue; }
     if (act.kind === 'claim') {
       const text = byPath.get(target).toString('utf8');
       const data = claimDependencies(text);
@@ -754,8 +764,8 @@ export function planImport(root, packageData, corpus) {
       const notePath = data.note?.split('#')[0];
       if (notePath?.startsWith('library/') && !afterMerge(notePath)) reasons.push(`来源笔记缺失: ${notePath}`);
       for (const item of data.evidence ?? []) {
-        if (!isLocalSource(item.source)) continue;
-        const clean = item.source.split('#')[0];
+        const clean = localEvidencePath(item.source);
+        if (!clean) continue;
         const attachmentAct = actions.get(clean);
         if (!afterMerge(clean)) reasons.push(`证据文件缺失: ${clean}`);
         else if (attachmentAct?.action === 'conflict') reasons.push(`证据文件与接收方同名文件冲突: ${clean}`);
@@ -797,8 +807,8 @@ export function planImport(root, packageData, corpus) {
       const dangling = [];
       for (const related of data?.related ?? []) if (pendingClaimIds.has(related)) dangling.push(`关联卡进入待处理: ${related}`);
       for (const item of data?.evidence ?? []) {
-        const clean = item.source?.split('#')[0] ?? '';
-        if (clean.startsWith('claims/') && pendingClaimIds.has(path.basename(clean, '.md'))) dangling.push(`证据卡进入待处理: ${path.basename(clean, '.md')}`);
+        const clean = localEvidencePath(item.source);
+        if (clean?.startsWith('claims/') && pendingClaimIds.has(path.basename(clean, '.md'))) dangling.push(`证据卡进入待处理: ${path.basename(clean, '.md')}`);
       }
       if (dangling.length) {
         pendingPaths.add(target);
@@ -821,28 +831,39 @@ export function planImport(root, packageData, corpus) {
 export function applyImport(root, packageData, corpus, helpers) {
   const plan = planImport(root, packageData, corpus);
   const written = [];
-  for (const entry of plan.add) {
+  const writeEntry = (entry) => {
     const data = packageData.files.find((f) => f.name === entry.path).data;
     const target = path.join(root, entry.path);
     if (!path.resolve(target).startsWith(path.resolve(root) + path.sep)) {
       plan.errors.push(`目标越界，拒绝写入: ${entry.path}`);
-      continue;
+      return false;
     }
     if (fs.existsSync(target)) { // re-check at write time (preview may be stale)
       plan.conflict.push({ path: entry.path, kind: entry.kind });
-      continue;
+      return false;
     }
-    fs.mkdirSync(path.dirname(target), { recursive: true });
     const tmp = `${target}.import-${crypto.randomUUID()}.tmp`;
     try {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(tmp, data, { flag: 'wx' });
       fs.renameSync(tmp, target);
       written.push(entry.path);
+      return true;
     } catch (error) {
-      fs.rmSync(tmp, { force: true });
+      try { fs.rmSync(tmp, { force: true }); } catch { /* preserve the write error */ }
       plan.errors.push(`写入失败: ${entry.path}: ${error.message}`);
+      return false;
     }
+  };
+  // Persist result files before the claims that cite them. If a result cannot
+  // be written, re-plan the remaining writes with that dependency unavailable.
+  const failedArtifacts = new Set();
+  for (const entry of plan.add.filter((row) => row.path.startsWith('experiments/'))) {
+    if (!isSafeExperimentDestination(root, entry.path) || !writeEntry(entry)) failedArtifacts.add(entry.path);
   }
+  const remaining = failedArtifacts.size ? planImport(root, packageData, corpus, failedArtifacts) : plan;
+  plan.pending = remaining.pending;
+  for (const entry of remaining.add.filter((row) => !row.path.startsWith('experiments/'))) writeEntry(entry);
   const kept = new Set(written);
   plan.add = plan.add.filter((entry) => kept.has(entry.path));
   let indexError = null;

@@ -47,16 +47,6 @@ main { max-width:1080px; margin:0 auto; padding:20px; min-height:50vh; }
 button.chip:hover { border-color:var(--accent); }
 .chip.on { background:#dbeafe; border-color:#93c5fd; color:#1e40af; }
 .chip b { font-weight:700; }
-.due-list { display:flex; flex-direction:column; gap:6px; margin-bottom:10px; }
-.due-row { display:flex; gap:10px; align-items:baseline; text-align:left; width:100%; background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:8px 10px; cursor:pointer; font:inherit; font-size:13px; }
-.due-row:hover { border-color:var(--accent); }
-.due-date { font-weight:600; font-variant-numeric:tabular-nums; }
-.due-count { color:var(--muted); white-space:nowrap; }
-.due-sample { color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.due-over { color:#b91c1c; }
-.due-row.due-over { background:#fef2f2; border-color:#fecaca; }
-.due-over.due-date, td.due-over, .v.due-over { color:#b91c1c; font-weight:600; }
-.due-soon.due-date, td.due-soon, .v.due-soon { color:#b45309; font-weight:600; }
 .muted { color:var(--muted); }
 .small { font-size:12px; }
 .count { color:var(--muted); font-size:12px; margin:0 0 8px; }
@@ -152,38 +142,17 @@ const STATUS_META = {
   refuted: { banner: '已被推翻 —— 保留可追溯，不得据此行动。' },
   stale: { banner: '已过期 —— 结论可能不再适用于当前版本或口径。' }
 };
-const state = { tab: 'overview', q: '', statuses: new Set(), stances: new Set(), tag: '', due: '', sort: 'id' };
+const state = { tab: 'overview', q: '', statuses: new Set(), stances: new Set(), tag: '' };
 const app = document.getElementById('app');
 const tabsEl = document.getElementById('tabs');
 
 function esc(value) {
   return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
-function todayStr() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-function dueClass(due) {
-  const today = todayStr();
-  if (due < today) return 'due-over';
-  const limit = new Date();
-  limit.setDate(limit.getDate() + 30);
-  const limitStr = `${limit.getFullYear()}-${String(limit.getMonth() + 1).padStart(2, '0')}-${String(limit.getDate()).padStart(2, '0')}`;
-  return due <= limitStr ? 'due-soon' : '';
-}
 function countBy(key, order) {
   const counts = new Map(order.map((k) => [k, 0]));
   for (const c of CLAIMS) counts.set(c[key], (counts.get(c[key]) || 0) + 1);
   return counts;
-}
-function dueGroups() {
-  const map = new Map();
-  for (const c of CLAIMS) {
-    if (!c.review_due) continue;
-    if (!map.has(c.review_due)) map.set(c.review_due, []);
-    map.get(c.review_due).push(c);
-  }
-  return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
 }
 function filteredClaims() {
   let rows = CLAIMS;
@@ -194,14 +163,7 @@ function filteredClaims() {
   if (state.statuses.size) rows = rows.filter((c) => state.statuses.has(c.status));
   if (state.stances.size) rows = rows.filter((c) => state.stances.has(c.stance));
   if (state.tag) rows = rows.filter((c) => (c.tags || []).includes(state.tag));
-  if (state.due) rows = rows.filter((c) => c.review_due === state.due);
-  rows = [...rows];
-  if (state.sort === 'due') {
-    rows.sort((a, b) => (a.review_due ?? '9999-99-99').localeCompare(b.review_due ?? '9999-99-99') || a.id.localeCompare(b.id));
-  } else {
-    rows.sort((a, b) => a.id.localeCompare(b.id));
-  }
-  return rows;
+  return [...rows].sort((a, b) => a.id.localeCompare(b.id));
 }
 function inlineMd(s) {
   const codes = [];
@@ -257,21 +219,13 @@ function relChip(id, back) {
 function renderOverview() {
   const sc = countBy('status', STATUS_ORDER);
   const tc = countBy('stance', STANCE_ORDER);
-  const noDue = CLAIMS.filter((c) => !c.review_due).length;
-  const groups = dueGroups();
-  const dueRows = groups.map(([due, cards]) => `
-    <button class="due-row ${dueClass(due)}" data-due="${due}">
-      <span class="due-date ${dueClass(due)}">${due}</span>
-      <span class="due-count">${cards.length} 张</span>
-      <span class="due-sample">${esc(cards.slice(0, 2).map((c) => c.id.replace(/^claim-/, '')).join(' · '))}${cards.length > 2 ? ' …' : ''}</span>
-    </button>`).join('');
   const tagChips = ALL_TAGS.map((t) => {
     const n = CLAIMS.filter((c) => (c.tags || []).includes(t)).length;
     return `<button class="chip" data-tag="${esc(t)}">${esc(t)} <b>${n}</b></button>`;
   }).join('');
   app.innerHTML = `
     <section class="grid">
-      <div class="card">
+      <div class="card wide">
         <h2>信任等级（点击进入列表）</h2>
         <div class="stats">
           <button class="stat" data-status=""><b>${CLAIMS.length}</b><span>全部</span></button>
@@ -281,11 +235,6 @@ function renderOverview() {
         <div class="stats">
           ${STANCE_ORDER.map((s) => `<button class="stat" data-stance="${s}"><b>${tc.get(s)}</b><span class="mini b-${s}">${s}</span></button>`).join('')}
         </div>
-      </div>
-      <div class="card">
-        <h2>复核到期（点击按到期日过滤）</h2>
-        ${groups.length ? `<div class="due-list">${dueRows}</div>` : '<p class="muted">没有设置 review_due 的条目。</p>'}
-        <p class="muted small">红色 = 已逾期，橙色 = 30 天内；另有 ${noDue} 张卡未设 review_due。</p>
       </div>
       <div class="card wide">
         <h2>主题标签（${ALL_TAGS.length} 个，点击进入列表）</h2>
@@ -299,7 +248,6 @@ function renderFacets() {
   box.innerHTML =
     STATUS_ORDER.map((s) => `<button class="chip toggle${state.statuses.has(s) ? ' on' : ''}" data-f="status" data-v="${s}">${s}</button>`).join('') +
     STANCE_ORDER.map((s) => `<button class="chip toggle${state.stances.has(s) ? ' on' : ''}" data-f="stance" data-v="${s}">${s}</button>`).join('') +
-    (state.due ? `<button class="chip on" data-f="due" data-v="${esc(state.due)}">到期 ${esc(state.due)} ✕</button>` : '') +
     (state.tag ? `<button class="chip on" data-f="tag" data-v="${esc(state.tag)}">#${esc(state.tag)} ✕</button>` : '');
   box.onclick = (event) => {
     const el = event.target.closest('[data-f]');
@@ -307,7 +255,6 @@ function renderFacets() {
     const { f, v } = el.dataset;
     if (f === 'status') { if (state.statuses.has(v)) state.statuses.delete(v); else state.statuses.add(v); }
     else if (f === 'stance') { if (state.stances.has(v)) state.stances.delete(v); else state.stances.add(v); }
-    else if (f === 'due') state.due = '';
     else if (f === 'tag') { state.tag = ''; document.getElementById('tag-sel').value = ''; }
     renderFacets();
     renderRows();
@@ -320,14 +267,13 @@ function renderRows() {
     `<p class="count">共 ${CLAIMS.length} 张 · 筛选后 ${rows.length} 张</p>` +
     (rows.length
       ? `<div class="tablewrap"><table class="claims">
-        <thead><tr><th>标题</th><th>状态</th><th>立场</th><th>标签</th><th>到期</th><th>证据</th><th>related</th></tr></thead>
+        <thead><tr><th>标题</th><th>状态</th><th>立场</th><th>标签</th><th>证据</th><th>related</th></tr></thead>
         <tbody>${rows.map((c) => `
           <tr>
             <td class="tcell"><a class="row-link" href="#/c/${c.id}">${esc(c.title)}</a><div class="cid">${esc(c.id)}</div></td>
             <td><span class="mini b-${c.status}">${esc(c.status)}</span></td>
             <td><span class="mini b-${c.stance}">${esc(c.stance)}</span></td>
             <td class="tags">${(c.tags || []).slice(0, 3).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}${(c.tags || []).length > 3 ? `<span class="tag more">+${c.tags.length - 3}</span>` : ''}</td>
-            <td class="${c.review_due ? dueClass(c.review_due) : 'muted'}">${esc(c.review_due || '—')}</td>
             <td>${(c.evidence || []).length}</td>
             <td>${(c.related || []).length}</td>
           </tr>`).join('')}</tbody></table></div>`
@@ -339,10 +285,6 @@ function renderList() {
     <div class="controls">
       <input id="q" type="search" placeholder="搜索 id / 标题 / scope / paper / 标签…" value="${esc(state.q)}">
       <select id="tag-sel"><option value="">全部标签</option>${ALL_TAGS.map((t) => `<option value="${esc(t)}"${state.tag === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
-      <select id="sort-sel">
-        <option value="id"${state.sort === 'id' ? ' selected' : ''}>按 id</option>
-        <option value="due"${state.sort === 'due' ? ' selected' : ''}>按到期日</option>
-      </select>
       <button id="reset" class="ghost">重置</button>
     </div>
     <div class="controls chips" id="facets"></div>
@@ -352,13 +294,11 @@ function renderList() {
   const qEl = document.getElementById('q');
   qEl.addEventListener('input', () => { state.q = qEl.value; renderRows(); });
   document.getElementById('tag-sel').addEventListener('change', (e) => { state.tag = e.target.value; renderFacets(); renderRows(); });
-  document.getElementById('sort-sel').addEventListener('change', (e) => { state.sort = e.target.value; renderRows(); });
   document.getElementById('reset').addEventListener('click', () => {
     state.q = '';
     state.statuses.clear();
     state.stances.clear();
     state.tag = '';
-    state.due = '';
     renderList();
   });
 }
@@ -384,7 +324,6 @@ function renderDetail(id) {
         <div class="kv"><span class="k">scope</span><span class="v">${esc(c.scope)}</span></div>
         ${c.paper ? `<div class="kv"><span class="k">paper</span><span class="v">${esc(c.paper)}</span></div>` : ''}
         ${c.note ? `<div class="kv"><span class="k">note</span><span class="v"><a href="${noteLink}" target="_blank">${esc(c.note)}</a></span></div>` : ''}
-        <div class="kv"><span class="k">review_due</span><span class="v ${c.review_due ? dueClass(c.review_due) : 'muted'}">${esc(c.review_due || '—')}</span></div>
         <div class="kv"><span class="k">文件</span><span class="v mono"><a href="../${esc(c.path)}" target="_blank">${esc(c.path)}</a></span></div>
       </div>
       ${c.falsifiers?.length ? `
@@ -443,7 +382,7 @@ tabsEl.addEventListener('click', (event) => {
 });
 
 app.addEventListener('click', (event) => {
-  const el = event.target.closest('[data-status],[data-stance],[data-tag],[data-due],[data-tagchip]');
+  const el = event.target.closest('[data-status],[data-stance],[data-tag],[data-tagchip]');
   if (!el) return;
   if (el.hasAttribute('data-status')) {
     state.statuses = el.dataset.status ? new Set([el.dataset.status]) : new Set();
@@ -454,7 +393,6 @@ app.addEventListener('click', (event) => {
   if (el.hasAttribute('data-stance')) { state.stances = new Set([el.dataset.stance]); goto('#/list'); return; }
   if (el.hasAttribute('data-tag')) { state.tag = el.dataset.tag; goto('#/list'); return; }
   if (el.hasAttribute('data-tagchip')) { state.tag = el.dataset.tagchip; goto('#/list'); return; }
-  if (el.hasAttribute('data-due')) { state.due = el.dataset.due; goto('#/list'); return; }
 });
 
 window.addEventListener('hashchange', route);

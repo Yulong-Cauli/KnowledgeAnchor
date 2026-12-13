@@ -24,7 +24,6 @@ import {
   todayString,
   validateClaims as validateAt,
 } from './lib/ka-lib.mjs';
-import { addDays, reviewCounts } from '../web/review.mjs';
 import { listNotes, searchCorpus, resolveResource, relatedClaims, claimSearchText } from './lib/materials.mjs';
 import {
   MAX_IMPORT_UPLOAD,
@@ -41,12 +40,11 @@ import {
 } from './lib/ka-share.mjs';
 
 const WEB_DIR = path.join(APP_ROOT, 'web');
-const REVIEW_INTERVAL_DAYS = 90;
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 4780;
 const EDITABLE_FIELDS = new Set([
   'title', 'scope', 'tags', 'note', 'paper', 'stance',
-  'evidence', 'falsifiers', 'review_due', 'related', 'body',
+  'evidence', 'falsifiers', 'related', 'body',
 ]);
 
 // ------------------------------------------------------------- helpers --
@@ -107,7 +105,6 @@ function summaryOf(data, rel) {
     tags: data.tags ?? [],
     note: data.note ?? null,
     paper: data.paper ?? null,
-    review_due: data.status === 'verified' ? null : data.review_due ?? null,
     path: rel,
   };
 }
@@ -130,9 +127,6 @@ function handleWrite(actor, action, payload) {
     case 'edit': return writeEdit(claims, payload);
     case 'create': return writeCreate(claims, payload);
     case 'sign': return writeSignoff(claims, payload);
-    case 'reviewed': return writeReviewed(claims, payload);
-    case 'postpone': return writePostpone(claims, payload);
-    case 'today': return writeEdit(claims, { id: payload.id, patch: { review_due: today() } });
     default: return { status: 400, body: { error: `unknown write action "${action}"` } };
   }
 }
@@ -176,7 +170,7 @@ function applyPatch(card, patch) {
     if (key === 'evidence') data.evidence = normalizeEvidence(value);
     else if (key === 'falsifiers') data.falsifiers = value;
     else if (key === 'tags' || key === 'related') data[key] = normalizeStringList(value);
-    else if ((key === 'note' || key === 'review_due') && (value === '' || value === null)) delete data[key];
+    else if (key === 'note' && (value === '' || value === null)) delete data[key];
     else data[key] = value;
   }
   card.data = data;
@@ -251,7 +245,6 @@ function writeSignoff(claims, { id, version, by, at }) {
     return { status: 400, body: { error: '请填写签署名，最多 100 个字符。' } };
   }
   card.data = { ...card.data, status: 'verified', signoff: { by: signer, at } };
-  delete card.data.review_due;
   const errors = validateWholeSet(claims, card.rel, card.data);
   if (errors.length) return { status: 400, body: { error: '签署校验未通过。', details: errors } };
   commitClaim(card);
@@ -284,7 +277,6 @@ function writeCreate(claims, payload) {
   if (payload.falsifiers !== undefined) data.falsifiers = payload.falsifiers;
   if (payload.note !== undefined && payload.note !== '') data.note = typeof payload.note === 'string' ? payload.note.trim() : payload.note;
   if (typeof payload.paper === 'string' && payload.paper.trim()) data.paper = payload.paper.trim();
-  if (payload.review_due !== '' && payload.review_due !== null) data.review_due = payload.review_due ?? addDays(today(), REVIEW_INTERVAL_DAYS);
   if (payload.related !== undefined) data.related = normalizeStringList(payload.related);
   const card = { data, body: String(payload.body ?? ''), fields: new Map(), tail: undefined };
   const validationErrors = validateWholeSet(claims, `claims/${id}.md`, data);
@@ -293,36 +285,6 @@ function writeCreate(claims, payload) {
   }
   commitClaim(card, true);
   return { status: 201, body: { ...data, body: card.body, path: `claims/${id}.md` } };
-}
-
-function writeReviewed(claims, { id }) {
-  const card = claims.find((claim) => claim.data.id === id);
-  if (!card) return { status: 404, body: { error: `claim not found: ${id}` } };
-  if (card.data.status !== 'asserted') {
-    return { status: 403, body: { error: `claim ${id} is ${card.data.status} and read-only` } };
-  }
-  card.data = { ...card.data, review_due: addDays(today(), REVIEW_INTERVAL_DAYS) };
-  const errors = validateWholeSet(claims, card.rel, card.data);
-  if (errors.length) return { status: 400, body: { error: 'validation failed, nothing written', details: errors } };
-  commitClaim(card);
-  return { status: 200, body: fullCardOf(card) };
-}
-
-function writePostpone(claims, { id, days }) {
-  const card = claims.find((claim) => claim.data.id === id);
-  if (!card) return { status: 404, body: { error: `claim not found: ${id}` } };
-  if (card.data.status !== 'asserted') {
-    return { status: 403, body: { error: `claim ${id} is ${card.data.status} and read-only` } };
-  }
-  const count = Number(days);
-  if (!Number.isInteger(count) || count < 1 || count > 365) {
-    return { status: 400, body: { error: 'days must be an integer between 1 and 365' } };
-  }
-  card.data = { ...card.data, review_due: addDays(today(), count) };
-  const errors = validateWholeSet(claims, card.rel, card.data);
-  if (errors.length) return { status: 400, body: { error: 'validation failed, nothing written', details: errors } };
-  commitClaim(card);
-  return { status: 200, body: fullCardOf(card) };
 }
 
 // ------------------------------------------------------------- routing --
@@ -520,8 +482,7 @@ function getMeta() {
   const tags = [...tagCounts.entries()]
     .map(([tag, count]) => ({ tag, count }))
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
-  const reviews = reviewCounts(claims.map((c) => c.data), currentDay);
-  return { today: currentDay, total: claims.length, counts, tags, queue: reviews.today, reviews, errors, readonly: args.readonly };
+  return { today: currentDay, total: claims.length, counts, tags, errors, readonly: args.readonly };
 }
 
 function filterClaims(url) {
@@ -531,7 +492,6 @@ function filterClaims(url) {
   const stances = (params.get('stance') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   const tag = (params.get('tag') ?? '').trim();
   const q = (params.get('q') ?? '').trim().toLowerCase();
-  const sort = params.get('sort') ?? 'id';
   let rows = claims.map((c) => ({ ...summaryOf(c.data, c.rel), search_text: claimSearchText(c) }));
   if (statuses.length) rows = rows.filter((row) => statuses.includes(row.status));
   if (stances.length) rows = rows.filter((row) => stances.includes(row.stance));
@@ -539,15 +499,7 @@ function filterClaims(url) {
   if (q) {
     rows = rows.filter((row) => q.split(/\s+/u).every((word) => row.search_text.toLowerCase().includes(word)));
   }
-  if (sort === 'due') {
-    rows.sort((a, b) => {
-      const dueA = a.review_due ?? '9999-99-99';
-      const dueB = b.review_due ?? '9999-99-99';
-      return dueA.localeCompare(dueB) || a.id.localeCompare(b.id);
-    });
-  } else {
-    rows.sort((a, b) => a.id.localeCompare(b.id));
-  }
+  rows.sort((a, b) => a.id.localeCompare(b.id));
   return { rows, errors };
 }
 
@@ -568,7 +520,6 @@ function buildGraph() {
       stance: data.stance,
       tags: data.tags ?? [],
       paper: data.paper ?? null,
-      review_due: data.status === 'verified' ? null : data.review_due ?? null,
     });
   };
   for (const { data } of claims) {
@@ -625,6 +576,12 @@ const MIME_TYPES = new Map([
   ['.mjs', 'text/javascript; charset=utf-8'],
   ['.css', 'text/css; charset=utf-8'],
   ['.json', 'application/json; charset=utf-8'],
+  ['.jsonl', 'text/plain; charset=utf-8'],
+  ['.csv', 'text/plain; charset=utf-8'],
+  ['.tsv', 'text/plain; charset=utf-8'],
+  ['.txt', 'text/plain; charset=utf-8'],
+  ['.log', 'text/plain; charset=utf-8'],
+  ['.gz', 'application/gzip'],
   ['.webmanifest', 'application/manifest+json; charset=utf-8'],
   ['.svg', 'image/svg+xml'],
   ['.png', 'image/png'],
@@ -796,16 +753,6 @@ async function handleApi(req, res, url) {
     return;
   }
 
-  const actionMatch = pathname.match(/^\/api\/claims\/([^/]+)\/(reviewed|postpone|today)$/);
-  if (actionMatch && method === 'POST') {
-    const id = decodeURIComponent(actionMatch[1]);
-    const action = actionMatch[2];
-    const body = await readJsonBody(req);
-    const result = handleWrite(body.actor, action, action === 'postpone' ? { id, days: body.days } : { id });
-    sendJson(res, result.status, result.body);
-    return;
-  }
-
   sendError(res, 404, 'not found');
 }
 
@@ -866,6 +813,5 @@ server.listen(args.port, args.host, () => {
   console.log(`KnowledgeAnchor web UI: http://${args.host}:${args.port}/`);
   console.log(`data root: ${args.data}`);
   console.log(`mode: ${args.readonly ? 'read-only' : 'read-write'}`);
-  console.log(`review interval: ${REVIEW_INTERVAL_DAYS} days`);
 });
 }

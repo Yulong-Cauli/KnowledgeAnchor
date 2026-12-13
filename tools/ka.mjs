@@ -62,7 +62,6 @@ function buildViz(claims, root) {
       tags: data.tags ?? [],
       note: data.note ?? null,
       paper: data.paper ?? null,
-      review_due: data.status === 'verified' ? null : data.review_due ?? null,
       related: data.related ?? [],
       evidence: data.evidence ?? [],
       falsifiers: data.falsifiers ?? [],
@@ -79,23 +78,19 @@ function buildViz(claims, root) {
 
 function review(claims) {
   const rows = claims
-    .map(({ data, rel }) => ({ ...data, path: rel }))
+    .map(({ data }) => data)
     .filter((row) => row.status === 'asserted' || row.status === 'stale')
-    .sort((a, b) => {
-      const dueA = a.review_due ?? '9999-99-99';
-      const dueB = b.review_due ?? '9999-99-99';
-      return dueA.localeCompare(dueB) || a.id.localeCompare(b.id);
-    });
+    .sort((a, b) => a.id.localeCompare(b.id));
   if (rows.length === 0) {
-    console.log('review queue is empty');
+    console.log('No asserted or stale claims');
     return;
   }
   for (const row of rows) {
     console.log(
-      `${row.status.padEnd(8)} ${row.id}  stance=${row.stance}  due=${row.review_due ?? '-'}  ${row.title}`
+      `${row.status.padEnd(8)} ${row.id}  stance=${row.stance}  ${row.title}`
     );
   }
-  console.log(`\n${rows.length} claim(s) need attention`);
+  console.log(`\n${rows.length} asserted or stale claim(s)`);
 }
 
 function printUsage() {

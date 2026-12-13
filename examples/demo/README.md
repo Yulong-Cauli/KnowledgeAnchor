@@ -4,6 +4,8 @@
 
 ## 打开方式
 
+在程序目录中运行下列命令。打开 [http://127.0.0.1:4780/](http://127.0.0.1:4780/) 查看示例。
+
 ```bash
 # 网页（只读浏览）
 node tools/serve.mjs --data examples/demo --readonly
@@ -13,11 +15,7 @@ node tools/ka.mjs validate --data examples/demo
 node tools/ka.mjs index --data examples/demo
 ```
 
-或把整个 `demo/` 目录复制为你的 `data/`，直接用默认启动：
-
-```bash
-node tools/serve.mjs
-```
+要试编辑、签署或导入，可以按[可写试用步骤](../../docs/usage.md#可写试用)把示例复制到独立目录。
 
 ## 内容
 

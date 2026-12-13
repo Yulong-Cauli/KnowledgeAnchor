@@ -12,25 +12,31 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>KnowledgeAnchor</title>
   <script>
-    // Set theme before first paint to avoid a flash of the wrong scheme.
+    // Apply the saved appearance before the styles load.
     (function () {
-      var saved = localStorage.getItem('ka-theme');
+      var layout = localStorage.getItem('ka-layout');
+      if (!['workbench', 'reading', 'console', 'editorial'].includes(layout)) layout = 'workbench';
+      var saved = localStorage.getItem(layout === 'console' ? 'ka-theme-console' : 'ka-theme');
       var theme = saved === 'light' || saved === 'dark'
         ? saved
-        : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        : (layout === 'console' || window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.dataset.layout = layout;
       document.documentElement.dataset.theme = theme;
     })();
   </script>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/layouts.css">
+  <link rel="stylesheet" href="/home.css">
   <link rel="stylesheet" href="/vendor/katex/katex.min.css">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-left">
-      <a class="brand" href="#/materials"><span class="brand-full">KnowledgeAnchor</span><span class="brand-short">KA</span></a>
+      <a class="brand" href="#/home" aria-label="KnowledgeAnchor 首页"><span class="brand-full">KnowledgeAnchor</span><span class="brand-short">KA</span></a>
       <nav class="nav">
+        <a href="#/home" data-nav="home">首页</a>
         <a href="#/materials" data-nav="materials">资料</a>
-        <a href="#/queue" data-nav="queue">今日复核</a>
+        <a href="#/queue" data-nav="queue">未签署</a>
         <a href="#/claims" data-nav="claims">全部 Claim</a>
         <a href="#/graph" data-nav="graph">图谱</a>
         <a href="#/share" data-nav="share">分享</a>
@@ -41,8 +47,10 @@
       <input id="search" class="search" type="search" placeholder="全文搜索，空格分隔多个关键词…" autocomplete="off" spellcheck="false" aria-label="全文搜索">
       <button id="refresh-data" class="icon-btn" type="button" title="重新读取文件">刷新</button>
       <a id="new-link" href="#/new" class="btn btn-sm" hidden>新建 claim</a>
-      <button id="filter-toggle" class="icon-btn mobile-only" type="button" aria-label="筛选">筛选</button>
-      <button id="theme-toggle" class="icon-btn" type="button" title="切换亮/暗主题">☾</button>
+      <button id="filter-toggle" class="icon-btn mobile-only" type="button" aria-label="筛选" aria-controls="sidebar" aria-expanded="false">筛选</button>
+      <button id="layout-toggle" class="icon-btn" type="button" aria-haspopup="dialog" aria-controls="layout-dialog">
+        <span class="layout-toggle-short">风格</span><span id="layout-label"></span>
+      </button>
     </div>
   </header>
 
@@ -50,10 +58,50 @@
 
   <div id="app" class="app">
     <aside id="sidebar" class="sidebar"></aside>
-    <main id="main" class="main"></main>
+    <main class="main">
+      <header id="catalog-header" class="catalog-header" hidden>
+        <h1 id="catalog-title"></h1>
+        <div id="catalog-search"></div>
+      </header>
+      <div id="main"></div>
+    </main>
   </div>
 
   <div id="toast" class="toast" hidden></div>
+
+  <dialog id="layout-dialog" class="layout-dialog" aria-labelledby="layout-title">
+    <form method="dialog">
+      <header class="layout-dialog-head">
+        <h2 id="layout-title">界面风格</h2>
+        <button type="submit" class="btn btn-quiet" aria-label="关闭风格选择" autofocus>关闭</button>
+      </header>
+      <div class="layout-choices" role="group" aria-label="选择界面风格">
+        <button type="button" class="layout-choice" data-layout-choice="editorial" aria-pressed="false">
+          <span class="layout-thumbnail thumbnail-editorial" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span><strong>工具与阅读</strong><small>清爽的索引，带旁注的笔记和证据</small></span>
+        </button>
+        <button type="button" class="layout-choice" data-layout-choice="workbench" aria-pressed="false">
+          <span class="layout-thumbnail thumbnail-workbench" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span><strong>研究工作台</strong><small>边浏览条目，边看适用范围和证据</small></span>
+        </button>
+        <button type="button" class="layout-choice" data-layout-choice="reading" aria-pressed="false">
+          <span class="layout-thumbnail thumbnail-reading" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span><strong>论文阅览室</strong><small>宽正文、衬线标题、来源旁注</small></span>
+        </button>
+        <button type="button" class="layout-choice" data-layout-choice="console" aria-pressed="false">
+          <span class="layout-thumbnail thumbnail-console" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span><strong>证据控制台</strong><small>紧凑表格、状态快筛、行内证据</small></span>
+        </button>
+      </div>
+      <div class="layout-appearance">
+        <label for="layout-theme">亮暗外观</label>
+        <select id="layout-theme">
+          <option value="light">浅色</option>
+          <option value="dark">深色</option>
+        </select>
+      </div>
+    </form>
+  </dialog>
 
   <script src="/vendor/markdown-it/markdown-it.min.js"></script>
   <script src="/vendor/katex/katex.min.js"></script>

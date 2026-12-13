@@ -8,7 +8,6 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { createKnowledgeServer } from '../tools/serve.mjs';
 import { serializeClaim, parseClaimFile } from '../tools/lib/ka-lib.mjs';
-import { reviewCounts, addDays } from '../web/review.mjs';
 
 const TODAY = '2026-12-31';
 function data(id, status = 'asserted', due) {
@@ -56,7 +55,7 @@ test('create/edit validation, exact preservation, conflict and protection throug
   for (const patch of [{ title: '' }, { title: '  ' }, { title: [] }, { scope: '' }, { scope: '\t ' }, { evidence: [] }, { evidence: [''] },
     { evidence: [{ ...valid.evidence[0], quote: '  ' }] }, { evidence: [{ ...valid.evidence[0], source: 'library/missing.md' }] },
     { evidence: [{ ...valid.evidence[0], source: 'javascript:alert(1)' }] }, { falsifiers: null }, { falsifiers: '' }, { falsifiers: {} }, { falsifiers: [''] }, { falsifiers: [null] },
-    { review_due: '2026-02-30' }, { related: ['claim-unknown'] }, { related: [null] }, { note: null }, { tags: [null] },
+    { related: ['claim-unknown'] }, { related: [null] }, { note: null }, { tags: [null] },
     { note: 'library/../README.md' }, { note: 'library/中文 空格' }, { id: 'claim-fixture-past' }]) {
     const r = await request(url, '/api/claims', 'POST', { ...valid, ...patch });
     assert.ok([400, 409].includes(r.status), JSON.stringify({ patch, r }));
@@ -70,8 +69,11 @@ test('create/edit validation, exact preservation, conflict and protection throug
   fs.rmSync(conflict);
   const created = await request(url, '/api/claims', 'POST', { ...valid, status: 'verified', signoff: { by: 'malicious' } });
   assert.equal(created.status, 201); assert.equal(created.body.status, 'asserted'); assert.equal(created.body.signoff, null);
+  assert.equal(Object.hasOwn(created.body, 'review_due'), false);
   const file = path.join(root, 'claims/claim-fixture-created.md');
-  assert.equal(parseClaimFile(fs.readFileSync(file, 'utf8')).data.id, valid.id);
+  const createdData = parseClaimFile(fs.readFileSync(file, 'utf8')).data;
+  assert.equal(createdData.id, valid.id);
+  assert.equal(Object.hasOwn(createdData, 'review_due'), false);
   assert.match(fs.readFileSync(path.join(root, 'index/claims.jsonl'), 'utf8'), /claim-fixture-created/);
   const card = (await request(url, '/api/claims/' + valid.id)).body;
   const beforeEdit = snapshot(root);
@@ -87,7 +89,7 @@ test('create/edit validation, exact preservation, conflict and protection throug
   for (const [name, text] of Object.entries(beforeEdit)) if (name.startsWith('claims/') && !name.endsWith(valid.id + '.md')) assert.equal(fs.readFileSync(path.join(root, name), 'utf8'), text);
   assert.equal((await request(url, '/api/claims/' + valid.id, 'PUT', { actor: 'local', version: card.version, patch: { title: 'Stale edit' } })).status, 409);
   for (const id of ['verified-due', 'stale', 'refuted']) {
-    for (const action of ['', '/reviewed', '/postpone', '/today']) assert.equal((await request(url, '/api/claims/claim-fixture-' + id + action, action ? 'POST' : 'PUT', { actor: 'local', patch: { title: 'Bad' }, days: 30 })).status, 403);
+    assert.equal((await request(url, '/api/claims/claim-fixture-' + id, 'PUT', { actor: 'local', patch: { title: 'Bad' } })).status, 403);
   }
   // Invalid pre-existing corpus prevents creating another card.
   fs.writeFileSync(path.join(root, 'claims/bad.md'), '---\nid: claim-bad\n---\n');
@@ -123,17 +125,15 @@ test('local signing saves status and signoff together and protects the signed ca
   assert.equal(saved.status, 200);
   assert.equal(saved.body.status, 'verified');
   assert.deepEqual(saved.body.signoff, { by: 'Test signer', at: TODAY });
-  assert.equal(Object.hasOwn(saved.body, 'review_due'), false);
+  assert.equal(saved.body.review_due, card.review_due);
   const file = 'claims/claim-fixture-future.md';
   const after = snapshot(root);
   const parsed = parseClaimFile(after[file]);
   const original = parseClaimFile(before[file]);
-  const { review_due, ...originalData } = original.data;
-  assert.equal(review_due, card.review_due);
-  assert.deepEqual(parsed.data, { ...originalData, status: 'verified', signoff: saved.body.signoff });
+  assert.deepEqual(parsed.data, { ...original.data, status: 'verified', signoff: saved.body.signoff });
   assert.equal(parsed.body, original.body);
   for (const [key, field] of original.fields) {
-    if (!['status', 'signoff', 'review_due'].includes(key)) assert.equal(parsed.fields.get(key).raw, field.raw);
+    if (!['status', 'signoff'].includes(key)) assert.equal(parsed.fields.get(key).raw, field.raw);
   }
   const indexed = after['index/claims.jsonl'].trim().split('\n').map((line) => JSON.parse(line));
   assert.equal(indexed.find((row) => row.id === card.id).status, 'verified');
@@ -176,28 +176,31 @@ test('statistical records may omit or clear falsifiers; existing predictions rem
   assert.equal(parseClaimFile(fs.readFileSync(file, 'utf8')).data.signoff, null);
 });
 
-test('review scheduling counts survive reload, protected files and signoff are byte-identical', async (t) => {
+test('legacy review dates stay in source files and do not schedule or sort claims', async (t) => {
   const { root, rows } = fixture(); const { server, url } = await start({ root, today: () => TODAY });
   t.after(() => { server.closeAllConnections(); server.close(); fs.rmSync(root, { recursive: true, force: true }); });
   const before = snapshot(root);
-  assert.deepEqual(reviewCounts(rows, TODAY), { today: 2, future: 1, unscheduled: 1, asserted: 4, manual: 1 });
-  assert.deepEqual((await request(url, '/api/meta')).body.reviews, reviewCounts(rows, TODAY));
-  await request(url, '/api/claims'); await request(url, '/api/note?path=' + encodeURIComponent(rows[0].note));
-  assert.deepEqual(snapshot(root), before, 'browsing never writes');
-  assert.equal((await request(url, '/api/claims/claim-fixture-past/reviewed', 'POST', { actor: 'local' })).body.review_due, '2027-03-31');
-  assert.equal((await request(url, '/api/claims/claim-fixture-today/postpone', 'POST', { actor: 'local', days: 30 })).body.review_due, '2027-01-30');
-  assert.equal((await request(url, '/api/meta')).body.queue, 0);
-  assert.equal((await request(url, '/api/meta')).body.reviews.future, 3);
-  for (const d of rows) {
-    const after = fs.readFileSync(path.join(root, `claims/${d.id}.md`), 'utf8');
-    const original = before[`claims/${d.id}.md`];
-    if (d.status !== 'asserted') assert.equal(after, original);
-    assert.equal(parseClaimFile(after).fields.get('signoff').raw, parseClaimFile(original).fields.get('signoff').raw);
-    assert.equal(parseClaimFile(after).data.stance, d.stance);
+  const meta = (await request(url, '/api/meta')).body;
+  assert.deepEqual(meta.counts, { asserted: 4, verified: 2, refuted: 1, stale: 1 });
+  assert.equal(Object.hasOwn(meta, 'reviews'), false);
+  const all = (await request(url, '/api/claims?status=asserted&sort=due')).body.claims;
+  assert.deepEqual(all.map(({ id }) => id), rows.filter(({ status }) => status === 'asserted').map(({ id }) => id).sort());
+  assert.ok(all.every((card) => !Object.hasOwn(card, 'review_due')));
+  const endpoint = '/api/claims/claim-fixture-past';
+  for (const action of ['reviewed', 'postpone', 'today']) {
+    assert.equal((await request(url, `${endpoint}/${action}`, 'POST', { actor: 'local', days: 30 })).status, 404);
   }
-  assert.equal(addDays('2024-02-28', 1), '2024-02-29'); assert.equal(addDays('2026-12-31', 1), '2027-01-01');
-  await request(url, '/api/claims/claim-fixture-future/today', 'POST', { actor: 'local' });
-  assert.equal((await request(url, '/api/meta')).body.queue, 1);
+  assert.equal((await request(url, endpoint, 'PUT', { actor: 'local', patch: { review_due: '' } })).status, 400);
+  assert.deepEqual(snapshot(root), before);
+  const edited = await request(url, endpoint, 'PUT', { actor: 'local', patch: { title: 'Updated legacy card' } });
+  assert.equal(edited.status, 200);
+  const file = 'claims/claim-fixture-past.md';
+  const after = parseClaimFile(snapshot(root)[file]);
+  assert.equal(after.fields.get('review_due').raw, parseClaimFile(before[file]).fields.get('review_due').raw);
+  const created = await request(url, '/api/claims', 'POST', { ...data('retired-date', 'asserted', TODAY), actor: 'local' });
+  assert.equal(created.status, 201);
+  assert.equal(Object.hasOwn(created.body, 'review_due'), false);
+  assert.equal(Object.hasOwn(parseClaimFile(snapshot(root)['claims/claim-fixture-retired-date.md']).data, 'review_due'), false);
 });
 
 test('full text search, links, deduplication, refresh, allowed resources and traversal protection', async (t) => {
@@ -254,12 +257,41 @@ test('readonly HTTP rejects all writes; disk/index failure is not reported as a 
   const before = snapshot(root);
   assert.equal((await request(ro.url, '/api/claims', 'POST', { ...data('new'), actor: 'local' })).status, 403);
   assert.equal((await request(ro.url, '/api/claims/claim-fixture-past', 'PUT', { actor: 'local', patch: { title: 'Bad' } })).status, 403);
-  assert.equal((await request(ro.url, '/api/claims/claim-fixture-past/reviewed', 'POST', { actor: 'local' })).status, 403);
-  assert.equal((await request(ro.url, '/api/claims/claim-fixture-past/today', 'POST', { actor: 'local' })).status, 403);
+  assert.equal((await request(ro.url, '/api/claims/claim-fixture-past/sign', 'POST', { by: 'Test signer', at: TODAY })).status, 403);
   assert.deepEqual(snapshot(root), before);
   // Block the temp index path to exercise partial persistence reporting.
   fs.mkdirSync(path.join(root, 'index/claims.jsonl.tmp'));
   const failed = await request(rw.url, '/api/claims/claim-fixture-past', 'PUT', { actor: 'local', patch: { title: 'Written before index failure' } });
   assert.equal(failed.status, 500); assert.match(failed.body.error, /卡片已写入.*索引重建失败/);
   assert.equal(fs.readFileSync(path.join(root, 'index/claims.jsonl'), 'utf8'), before['index/claims.jsonl']);
+});
+
+test('a claim can cite and open archived experiment results', async (t) => {
+  const { root } = fixture();
+  const { server, url } = await start({ root, today: () => TODAY });
+  t.after(() => { server.closeAllConnections(); server.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const experiment = 'experiments/复算 示例';
+  const results = `${experiment}/run-1/results`;
+  const report = `${experiment}/run-1/RESULTS.md`;
+  const metrics = `${results}/metrics.json`;
+  const privateResult = `${experiment}/data/run-1/results/metrics.json`;
+  for (const [file, content] of [[report, '# 结果'], [metrics, '{"count":42}'], [privateResult, '{}'], [`${results}/code.py`, 'pass']]) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), content);
+  }
+  const item = (source) => ({ source, locator: 'run-1 / count', quote: '42', relation: 'supports' });
+  const candidate = { ...data('archived-experiment'), actor: 'local' };
+  const evidence = [item(metrics.replace(' ', '%20')), item(report + '#结果')];
+  const created = await request(url, '/api/claims', 'POST', { ...candidate, evidence });
+  assert.equal(created.status, 201);
+  assert.deepEqual(created.body.evidence, evidence);
+  const resource = (source) => fetch(url + '/api/resource?path=' + encodeURIComponent(source));
+  assert.deepEqual(await (await resource(metrics)).json(), { count: 42 });
+  assert.equal(await (await resource(report)).text(), '# 结果');
+  assert.equal((await request(url, '/api/note?path=' + encodeURIComponent(report))).status, 404);
+  assert.equal((await request(url, '/api/search?q=metrics.json')).body.claims.length, 1);
+  for (const source of [privateResult, `${results}/missing.json`, `${results}/code.py`]) {
+    assert.equal((await resource(source)).status, 404);
+    assert.equal((await request(url, `/api/claims/${candidate.id}`, 'PUT', { actor: 'local', patch: { evidence: [item(source)] } })).status, 400);
+  }
 });

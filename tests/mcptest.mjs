@@ -90,7 +90,7 @@ test('search retains trust metadata, scope, versions; supports full text and pag
 test('decision search includes signed claims regardless of legacy review dates and never falls back', () => withFixture((k) => {
   const result = k.call('search_knowledge', { query: 'Needle', mode: 'decision' });
   assert.deepEqual(result.items.map((item) => item.id), ['claim-fixture-b', 'claim-fixture-c']);
-  assert.equal(result.items[1].usage.review_due_now, false);
+  assert.ok(result.items.every((item) => !Object.hasOwn(item.usage, 'review_due_now')));
   assert.equal(result.items[0].stance, 'trial'); // A candidate is not an adoption recommendation.
   const empty = k.call('search_knowledge', { query: 'claim-fixture-a', mode: 'decision' });
   assert.equal(empty.total, 0); assert.match(empty.notice, /不得回退/u);

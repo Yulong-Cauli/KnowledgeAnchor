@@ -1,13 +1,16 @@
 // html:false disables embedded HTML rather than trusting source markup.
 // KaTeX runs with trust:false; URLs are resolved through our layer allowlist.
+import { experimentArtifactKind } from './experiment-artifacts.mjs';
+
 export function slugify(text) {
   return String(text).toLowerCase().trim().replace(/\s+/gu, '-').replace(/[^\p{L}\p{N}_-]/gu, '');
 }
 const escape = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 
 export function resolveLink(href, source = '') {
+  const raw = String(href).trim();
   let value;
-  try { value = decodeURIComponent(String(href).trim()); } catch { return null; }
+  try { value = decodeURIComponent(raw); } catch { return null; }
   if (!value || /[\x00-\x1f\\]/u.test(value)) return null;
   // Existing notes use this repository's raw GitHub asset URLs. Read their
   // checked-in local counterparts so these figures also work without internet.
@@ -17,7 +20,8 @@ export function resolveLink(href, source = '') {
   if (/^[a-z][a-z\d+.-]*:/iu.test(value) || value.startsWith('//')) return null;
   const root = 'http://knowledge.local/';
   const base = new URL(source.split('#')[0] || 'claims/card.md', root);
-  const target = new URL(/^(library|claims|nightshift|experiments)\//u.test(value) ? '/' + value : value, base);
+  const localPath = ownAsset ? value : raw;
+  const target = new URL(/^(library|claims|nightshift|experiments)\//u.test(value) ? '/' + localPath : localPath, base);
   let rel;
   try { rel = decodeURIComponent(target.pathname).replace(/^\//u, ''); } catch { return null; }
   if (!/^(library|claims|nightshift|experiments)\//u.test(rel) || /[\\\x00-\x1f:]/u.test(rel)) return null;
@@ -26,11 +30,14 @@ export function resolveLink(href, source = '') {
   if (/^claims\/claim-[a-z\d-]+\.md$/u.test(rel)) return { href: '#/claim/' + encodeURIComponent(rel.slice(7, -3)), path: rel, anchor, kind: 'claim' };
   if (/^nightshift\/.+\.md$/u.test(rel)) return { href: '/api/resource?path=' + encodeURIComponent(rel), path: rel, kind: 'resource' };
   if (/^library\/.+\.(pdf|png|jpe?g|gif|svg|webp|avif|bmp)$/iu.test(rel)) return { href: '/api/resource?path=' + encodeURIComponent(rel), path: rel, kind: 'resource' };
-  if (/^experiments\/[^/]+\/(?:[^/]+\/)*figures\/[^/]+\.(png|jpe?g|gif|svg|webp|avif|bmp)$/iu.test(rel)) return { href: '/api/resource?path=' + encodeURIComponent(rel), path: rel, kind: 'resource' };
+  if (experimentArtifactKind(rel)) {
+    const resourcePath = rel.replaceAll('%', '%25').replaceAll('#', '%23');
+    return { href: '/api/resource?path=' + encodeURIComponent(resourcePath), path: rel, kind: 'resource' };
+  }
   return null;
 }
 
-export function createReader(markdownit, katex) {
+export function createReader(markdownit, katex, { resolve = resolveLink } = {}) {
   const md = markdownit({ html: false, linkify: true, typographer: false });
   const mathHtml = (content, displayMode) => {
     try { return katex.renderToString(content, { displayMode, trust: false, throwOnError: false, maxExpand: 1000, maxSize: 20, strict: 'ignore' }); }
@@ -97,12 +104,12 @@ export function createReader(markdownit, katex) {
     return self.renderToken(tokens, i, options);
   };
   md.renderer.rules.link_open = (tokens, i, options, env) => {
-    const target = resolveLink(tokens[i].attrGet('href'), env.source);
+    const target = resolve(tokens[i].attrGet('href'), env.source, 'link');
     if (!target) return '<a class="disabled-link" title="不支持或不安全的链接">';
     return `<a href="${escape(target.href)}"${target.external || target.kind === 'resource' ? ' target="_blank" rel="noopener noreferrer"' : ''}>`;
   };
   md.renderer.rules.image = (tokens, i, options, env) => {
-    const token = tokens[i], target = resolveLink(token.attrGet('src'), env.source);
+    const token = tokens[i], target = resolve(token.attrGet('src'), env.source, 'image');
     if (!target || (target.kind !== 'resource' && !target.external) || /\.(pdf|md)(?:[?#]|$)/iu.test(target.path ?? target.href)) return `<span class="field-hint">[图片不可用：${escape(token.content)}]</span>`;
     return `<img src="${escape(target.href)}" alt="${escape(token.content)}" loading="lazy" class="reader-image" tabindex="0" title="点击放大">`;
   };
@@ -117,7 +124,7 @@ export function createReader(markdownit, katex) {
   };
 }
 
-export function bindImageZoom(root) {
+export function bindImageZoom(root, setupViewer) {
   root.querySelectorAll('.reader-image').forEach((img) => {
     const open = () => {
       const dialog = document.createElement('dialog'); dialog.className = 'image-dialog';
@@ -125,6 +132,7 @@ export function bindImageZoom(root) {
       const copy = document.createElement('img'); copy.src = img.src; copy.alt = img.alt;
       close.onclick = () => dialog.close(); dialog.append(close, copy); document.body.append(dialog);
       dialog.addEventListener('close', () => dialog.remove()); dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); }); dialog.showModal();
+      setupViewer?.(dialog, copy);
     };
     img.addEventListener('click', open); img.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
   });

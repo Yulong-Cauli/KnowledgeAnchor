@@ -2,11 +2,16 @@
 // Vanilla JS, hash routing, no build step. The frontend only talks to the API;
 // it never touches files (§9).
 'use strict';
-import { reviewBucket } from './review.mjs';
 import { createReader, resolveLink, bindImageZoom } from './reader.mjs';
+import { renderHome } from './home.mjs';
 const reader = createReader(window.markdownit, window.katex);
 
+const HOME_ROUTE = '#/home';
 const $ = (sel, root = document) => root.querySelector(sel);
+
+function currentRoute() {
+  return location.hash || HOME_ROUTE;
+}
 
 function esc(value) {
   return String(value ?? '')
@@ -66,29 +71,30 @@ async function renderMaterials() {
   $('#main').innerHTML = '<div class="empty-state">正在读取资料…</div>';
   try {
     const result = await api('/api/search?q=' + encodeURIComponent(q));
-    if (ticket !== materialRequest || !(location.hash === '#/materials' || !location.hash)) return;
+    if (ticket !== materialRequest || currentRoute() !== '#/materials') return;
     const notes = result.notes.filter((n) => !state.materialCategory || n.category === state.materialCategory);
     const claims = result.claims.filter((c) => state.statuses.has(c.status) && (!state.activeTag || c.tags.includes(state.activeTag)));
     $('#main').innerHTML = `
-      <div class="view-head"><h1>${q.trim() ? '全库搜索' : '资料'}</h1><span class="sub">来源笔记 L1 · Claim 保留状态与立场</span></div>
-      <p class="field-hint">${esc(result.rule)} 默认排除 assets 中的论文转换全文；目录文件单独标注。刷新或重新查询会重新读取文件。</p>
+      <div class="view-head materials-head"><h1>${q.trim() ? '全库搜索' : '资料'}</h1><span class="sub">来源笔记 L1 · Claim 保留状态与立场</span></div>
+      <p class="field-hint material-hint">${esc(result.rule)} 默认排除 assets 中的论文转换全文；目录文件单独标注。刷新或重新查询会重新读取文件。</p>
       <div class="material-filters">
         <label>笔记分类 <select id="material-category"><option value="">全部分类</option>${result.categories.map((c) => `<option value="${esc(c)}"${c === state.materialCategory ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
         <label>结果类型 <select id="result-type">${[['all', '全部'], ['notes', '来源笔记'], ['claims', 'Claim']].map(([v, l]) => `<option value="${v}"${state.resultType === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       </div>
       ${state.resultType !== 'claims' ? `<h2 class="section-title">来源笔记 L1 · 筛选后 ${notes.length} / 匹配 ${result.notes.length}</h2>
-      <div class="material-list">${notes.length ? notes.map((n) => `<a class="material-card" href="#/note/${encodeURIComponent(n.path + (n.anchor ? '#' + n.anchor : ''))}">
+      <div class="material-list note-index${q.trim() ? ' is-searching' : ''}">${notes.length ? notes.map((n) => `<a class="material-card" href="#/note/${encodeURIComponent(n.path + (n.anchor ? '#' + n.anchor : ''))}">
         <span class="badge badge-stance">${n.kind === 'directory' ? '目录入口' : '来源笔记 L1'}</span>
-        <h3>${highlight(n.title)}</h3><div class="locator">${esc(n.path)}</div><p class="search-snippet">${highlight(n.snippet)}</p></a>`).join('') : '<div class="empty-state">没有匹配的来源笔记。</div>'}</div>` : ''}
+        <h3>${highlight(n.title)}</h3><div class="locator">${esc(n.path)}</div><p class="search-snippet">${highlight(n.snippet)}</p>
+        <span class="material-category">${esc(n.kind === 'directory' ? '目录入口' : n.category)}</span></a>`).join('') : '<div class="empty-state">没有匹配的来源笔记。</div>'}</div>` : ''}
       ${(q.trim() || state.resultType === 'claims') && state.resultType !== 'notes' ? `<h2 class="section-title">Claim · 筛选后 ${claims.length} / 匹配 ${result.claims.length}</h2>
-      <div class="material-list">${claims.length ? claims.map((c) => `<a class="material-card" href="#/claim/${encodeURIComponent(c.id)}">
+      <div class="material-list material-claims">${claims.length ? claims.map((c) => `<a class="material-card" href="#/claim/${encodeURIComponent(c.id)}">
         <div class="chip-row">${badgeHtml(c.status)} ${stanceBadgeHtml(c.stance)}</div><h3>${highlight(c.title)}</h3>
         <div class="locator">${esc(c.path)}${c.note ? ' · ' + esc(c.note) : ''}</div><p class="search-snippet">${highlight(c.snippet)}</p></a>`).join('') : '<div class="empty-state">没有匹配的 claim。</div>'}</div>` : ''}`;
     $('#material-category').onchange = (e) => { state.materialCategory = e.target.value; renderMaterials(); };
     $('#result-type').onchange = (e) => { state.resultType = e.target.value; renderMaterials(); };
     restoreScroll();
   } catch (error) {
-    if (ticket === materialRequest && (location.hash === '#/materials' || !location.hash)) $('#main').innerHTML = `<div class="empty-state">资料读取失败：${esc(error.message)}</div>`;
+    if (ticket === materialRequest && currentRoute() === '#/materials') $('#main').innerHTML = `<div class="empty-state">资料读取失败：${esc(error.message)}</div>`;
   }
 }
 
@@ -123,17 +129,102 @@ async function renderNote(source) {
   }
 }
 
-// ----------------------------------------------------------------- theme --
+// --------------------------------------------------------------- appearance --
+
+const LAYOUT_LABELS = { workbench: '研究工作台', reading: '论文阅览室', console: '证据控制台', editorial: '工具与阅读' };
+const WORKBENCH_WIDE = window.matchMedia('(min-width: 1050px)');
+
+function activeLayout() {
+  return document.documentElement.dataset.layout;
+}
+
+function themePreferenceKey() {
+  return activeLayout() === 'console' ? 'ka-theme-console' : 'ka-theme';
+}
 
 function applyTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  localStorage.setItem('ka-theme', theme);
-  $('#theme-toggle').textContent = theme === 'dark' ? '☀' : '☾';
-  const meta = $('#theme-color-meta');
-  if (meta) meta.setAttribute('content', theme === 'dark' ? '#171717' : '#F7F7F8');
+  const root = document.documentElement;
+  root.dataset.theme = theme;
+  $('#layout-theme').value = theme;
+  updateThemeColor();
+  if (graphRuntime?.canvas.isConnected) graphRuntime.draw();
+}
+
+function updateThemeColor() {
+  const background = document.body.classList.contains('home-view') ? '--home-bar' : '--surface';
+  $('#theme-color-meta').content = getComputedStyle(document.body).getPropertyValue(background).trim();
+}
+
+function bindAppearance() {
+  const dialog = $('#layout-dialog');
+  const trigger = $('#layout-toggle');
+  const choices = [...dialog.querySelectorAll('[data-layout-choice]')];
+
+  function syncSelectedLayout() {
+    const layout = activeLayout();
+    $('#layout-label').textContent = LAYOUT_LABELS[layout];
+    trigger.setAttribute('aria-label', `界面风格，当前为${LAYOUT_LABELS[layout]}`);
+    choices.forEach((choice) => choice.setAttribute('aria-pressed', String(choice.dataset.layoutChoice === layout)));
+  }
+
+  syncSelectedLayout();
+  applyTheme(document.documentElement.dataset.theme);
+  trigger.addEventListener('click', () => dialog.showModal());
+  dialog.addEventListener('close', () => trigger.focus({ preventScroll: true }));
+  choices.forEach((choice) => choice.addEventListener('click', () => {
+    const layout = choice.dataset.layoutChoice;
+    if (layout !== activeLayout()) {
+      closeDrawer();
+      document.documentElement.dataset.layout = layout;
+      localStorage.setItem('ka-layout', layout);
+      const saved = localStorage.getItem(themePreferenceKey());
+      const preferDark = layout === 'console' || matchMedia('(prefers-color-scheme: dark)').matches;
+      applyTheme(saved === 'light' || saved === 'dark' ? saved : (preferDark ? 'dark' : 'light'));
+      syncSelectedLayout();
+      syncCatalogHeader(currentRoute());
+      refreshClaimLayout();
+    }
+    dialog.close();
+  }));
+  $('#layout-theme').addEventListener('change', (event) => {
+    localStorage.setItem(themePreferenceKey(), event.target.value);
+    applyTheme(event.target.value);
+  });
+  WORKBENCH_WIDE.addEventListener('change', () => {
+    if (activeLayout() === 'workbench') refreshClaimLayout();
+  });
+}
+
+function refreshClaimLayout() {
+  if (state.loaded && ['#/queue', '#/claims'].includes(location.hash)) renderMain();
+}
+
+function syncCatalogHeader(hash) {
+  const visible = activeLayout() === 'editorial' && ['#/materials', '#/claims', '#/queue'].includes(hash);
+  const header = $('#catalog-header');
+  const search = $('#search');
+  const placement = visible ? $('#catalog-search') : $('.topbar-right');
+  header.hidden = !visible;
+  document.body.classList.toggle('catalog-view', visible);
+
+  if (search.parentElement !== placement) {
+    setSearchOpen(false);
+    if (visible) placement.append(search);
+    else placement.insertBefore(search, $('#refresh-data'));
+  }
+
+  if (visible) {
+    const queueTitle = state.queueView === 'stale' ? '待用户处理' : '未签署';
+    $('#catalog-title').textContent = { '#/materials': '资料', '#/claims': '全部 Claim', '#/queue': queueTitle }[hash];
+    search.placeholder = hash === '#/materials' ? '检索笔记、Claim 或关键词' : '检索 Claim';
+  } else {
+    search.placeholder = '全文搜索，空格分隔多个关键词…';
+  }
 }
 
 // ----------------------------------------------------------------- state --
+
+const CLAIM_STATUSES = ['asserted', 'verified', 'refuted', 'stale'];
 
 const state = {
   meta: null,
@@ -141,16 +232,17 @@ const state = {
   loaded: false,
   readonly: false,
   q: '',
-  queueView: 'today',
+  queueView: 'asserted',
   materialCategory: '',
   resultType: 'all',
   dirty: false,
-  statuses: new Set(['asserted', 'verified', 'refuted', 'stale']),
+  statuses: new Set(CLAIM_STATUSES),
   activeTag: null,
-  expandedId: null,
+  previewId: { queue: undefined, claims: undefined },
+  previewEvidence: new Map(),
   detailCache: new Map(),
   sortBy: localStorage.getItem('ka-sort-claims') ?? 'id',
-  queueSortBy: localStorage.getItem('ka-sort-queue') ?? 'due',
+  queueSortBy: localStorage.getItem('ka-sort-queue') ?? 'id',
   tagQuery: '',
   tagShowAll: false,
   tagSort: 'count',
@@ -160,20 +252,13 @@ const STANCE_LABELS = { adopt: 'adopt · 采用', trial: 'trial · 试验', watc
 
 const STATUS_ORDER = { asserted: 0, verified: 1, refuted: 2, stale: 3 };
 
-// Shared sorters. `due` puts missing review_due last (queue semantics, §4.2).
 const SORTERS = {
-  due: (a, b) => {
-    const dueA = a.review_due ?? '9999-99-99';
-    const dueB = b.review_due ?? '9999-99-99';
-    return dueA.localeCompare(dueB) || a.id.localeCompare(b.id);
-  },
   id: (a, b) => a.id.localeCompare(b.id),
   title: (a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN') || a.id.localeCompare(b.id),
   status: (a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || a.id.localeCompare(b.id),
 };
 
 const SORT_LABELS = {
-  due: '按到期日',
   id: '按 id',
   title: '按标题',
   status: '按状态',
@@ -187,37 +272,28 @@ function statusLabel(status) {
   return { verified: 'verified · 用户已签署', refuted: 'refuted · 已推翻', stale: 'stale · 待用户处理' }[status] ?? status;
 }
 
-function dueLabel(due, today) {
-  if (!due) return '';
-  if (due < today) return `已于 ${due} 到期`;
-  if (due === today) return '今天到期';
-  return `到期 ${due}`;
-}
-
-function badgeHtml(status) {
-  return `<span class="badge badge-status-${esc(status)}" title="status">${esc(statusLabel(status))}</span>`;
+function badgeHtml(status, compact = false) {
+  const label = statusLabel(status);
+  return `<span class="badge badge-status-${esc(status)}" title="${esc(label)}">${esc(compact ? status : label)}</span>`;
 }
 
 function stanceBadgeHtml(stance) {
   return `<span class="badge badge-stance" title="当前立场">${esc(STANCE_LABELS[stance] ?? stance)}</span>`;
 }
 
-function tagsHtml(tags, clickable, max = Infinity) {
+function tagsHtml(tags, max = Infinity) {
   if (!tags?.length) return '';
   const shown = tags.slice(0, max);
-  const chips = shown.map((tag) => (clickable
-    ? `<button type="button" class="tag-chip tag-btn" data-tag="${esc(tag)}">${esc(tag)}</button>`
-    : `<span class="tag-chip">${esc(tag)}</span>`));
+  const chips = shown.map((tag) => `<span class="tag-chip">${esc(tag)}</span>`);
   if (tags.length > shown.length) {
     chips.push(`<span class="tag-chip tag-overflow">+${tags.length - shown.length}</span>`);
   }
   return chips.join('');
 }
 
-// Scheduling is separate from the CLI's historical full attention list.
 function queueRows() {
   return sortRows(state.claims
-    .filter((row) => state.queueView === 'asserted' ? row.status === 'asserted' : reviewBucket(row, state.meta.today) === state.queueView)
+    .filter((row) => row.status === state.queueView)
     .filter((row) => state.statuses.has(row.status))
     .filter((row) => !state.activeTag || (row.tags ?? []).includes(state.activeTag))
     .filter(matchesQuery), state.queueSortBy);
@@ -231,7 +307,7 @@ function allRows() {
 }
 
 function sortSelectHtml(current, keyPrefix) {
-  const options = ['due', 'id', 'title', 'status'];
+  const options = Object.keys(SORT_LABELS);
   return `<label class="sort-control">排序
     <select id="${keyPrefix}-sort" data-sort-prefix="${keyPrefix}">
       ${options.map((key) => `<option value="${key}" ${current === key ? 'selected' : ''}>${SORT_LABELS[key]}</option>`).join('')}
@@ -268,6 +344,7 @@ async function loadData() {
   state.claims = claimsBody.claims;
   state.loaded = true;
   state.detailCache.clear();
+  shareState.list = null;
   $('#new-link').hidden = state.readonly;
 }
 
@@ -286,17 +363,38 @@ function isMobile() {
   return MOBILE_QUERY.matches;
 }
 
+function usesFilterDrawer() {
+  return isMobile() || activeLayout() === 'editorial';
+}
+
 function openDrawer() {
-  if (!isMobile()) return;
-  $('#sidebar').classList.add('open');
+  const sidebar = $('#sidebar');
+  if (!usesFilterDrawer() || sidebar.classList.contains('hidden')) return;
+  sidebar.classList.add('open');
   $('#drawer-overlay').hidden = false;
+  $('#filter-toggle').setAttribute('aria-expanded', 'true');
   document.body.classList.add('drawer-open');
+  $('#close-filters')?.focus();
+  sidebar.setAttribute('role', 'dialog');
+  sidebar.setAttribute('aria-modal', 'true');
+  sidebar.setAttribute('aria-label', '筛选');
+  $('.main').inert = true;
+  $('.topbar').inert = true;
 }
 
 function closeDrawer() {
-  $('#sidebar').classList.remove('open');
+  const sidebar = $('#sidebar');
+  const restoreFocus = sidebar.classList.contains('open') && sidebar.contains(document.activeElement);
+  sidebar.classList.remove('open');
+  sidebar.removeAttribute('role');
+  sidebar.removeAttribute('aria-modal');
+  sidebar.removeAttribute('aria-label');
   $('#drawer-overlay').hidden = true;
+  $('#filter-toggle').setAttribute('aria-expanded', 'false');
   document.body.classList.remove('drawer-open');
+  $('.main').inert = false;
+  $('.topbar').inert = false;
+  if (restoreFocus) $('#filter-toggle').focus({ preventScroll: true });
 }
 
 function toggleDrawer() {
@@ -332,7 +430,6 @@ function visibleTagRows() {
 function renderSidebar() {
   const sidebar = $('#sidebar');
   const counts = state.meta.counts;
-  const statuses = ['asserted', 'verified', 'refuted', 'stale'];
   const all = visibleTagRows();
   const total = state.meta.tags.length;
   const limit = state.tagShowAll || state.tagQuery.trim() ? all.length : TAG_VISIBLE_DEFAULT;
@@ -352,15 +449,11 @@ function renderSidebar() {
         ? '<button type="button" class="tag-more" id="tag-more">收起</button>' : '')}`;
   sidebar.classList.remove('hidden');
   sidebar.innerHTML = `
-    <div class="panel">
-      <p class="side-title">全库今日待办</p>
-      <div class="queue-count">${state.meta.queue}<span class="unit">张</span></div>
-      <p class="field-hint">待用户处理 ${state.meta.reviews.manual} 张 · 全库 ${state.meta.total} 张</p>
-      ${state.readonly ? '<p class="field-hint readonly-hint">只读模式 · 可浏览，不可编辑</p>' : ''}
-    </div>
+    <div class="filter-drawer-head"><strong>筛选</strong><button class="btn btn-sm" id="close-filters" type="button">关闭</button></div>
     <div class="panel">
       <p class="side-title">状态</p>
-      ${statuses.map((status) => `
+      ${state.readonly ? '<p class="field-hint readonly-hint">只读模式 · 可浏览，不可编辑</p>' : ''}
+      ${CLAIM_STATUSES.map((status) => `
         <label class="check-row">
           <input type="checkbox" data-status="${status}" ${state.statuses.has(status) ? 'checked' : ''}>
           <span>${statusLabel(status)}</span>
@@ -383,6 +476,7 @@ function renderSidebar() {
       </div>
     </div>`;
 
+  $('#close-filters').onclick = closeDrawer;
   sidebar.querySelectorAll('input[data-status]').forEach((input) => {
     input.addEventListener('change', () => {
       if (input.checked) state.statuses.add(input.dataset.status);
@@ -394,7 +488,10 @@ function renderSidebar() {
     btn.addEventListener('click', () => {
       state.activeTag = btn.dataset.tagClear ? null : btn.dataset.tag;
       render();
-      if (isMobile()) closeDrawer();
+      if (usesFilterDrawer()) {
+        closeDrawer();
+        $('#filter-toggle').focus({ preventScroll: true });
+      }
     });
   });
   const tagFilter = $('#tag-filter');
@@ -422,190 +519,194 @@ function renderSidebar() {
 
 // ----------------------------------------------------------------- queue --
 
-async function renderQueue() {
+function renderQueue() {
   const rows = queueRows();
-  if (state.expandedId && !rows.some((row) => row.id === state.expandedId)) state.expandedId = null;
-  const expandedId = state.expandedId ?? rows[0]?.id ?? null;
-  const today = state.meta.today;
-
-  const labels = { today: '今日待办', future: '以后处理', unscheduled: '未安排', asserted: '全部未签署', manual: '待用户处理' };
-  const total = state.meta.reviews[state.queueView];
-  const listHtml = rows.length === 0
-    ? '<div class="empty-state">' + (total ? '当前筛选无结果。清除关键词或调整筛选可查看待办。' : (state.queueView === 'today' ? '今天没有待办。可查看「未安排」或「全部未签署」，主动安排处理日期。' : '此分类暂无卡片。')) + '</div>'
-    : '<div class="card-list">' + rows.map((row) => queueCardHtml(row, row.id === expandedId, today)).join('') + '</div>';
+  const labels = { asserted: '未签署', stale: '待用户处理' };
+  const total = state.meta.counts[state.queueView] ?? 0;
   $('#main').innerHTML = `
-    <div class="view-head"><h1>今日复核</h1><span class="sub">筛选后 ${rows.length} 张 / 此分类全库 ${total} 张 · 服务端日期 ${today}</span>
+    <div class="view-head"><h1>${labels[state.queueView]}</h1><span class="sub">筛选后 ${rows.length} 张 / 此分类全库 ${total} 张</span>
     <span class="view-tools">${sortSelectHtml(state.queueSortBy, 'queue')}</span></div>
-    <div class="review-tabs">${Object.entries(labels).map(([key, label]) => '<button type="button" class="btn ' + (state.queueView === key ? 'btn-primary' : '') + '" data-review-view="' + key + '">' + label + ' ' + state.meta.reviews[key] + '</button>').join('')}</div>
-    <p class="field-hint">${state.queueView === 'manual' ? '此处列出 stale 卡片，请由用户在原文件中处理。' : '处理和顺延只安排下次日期，不代表验证通过。单纯阅读不改日期。'}</p>${listHtml}`;
-  document.querySelectorAll('[data-review-view]').forEach((btn) => btn.onclick = () => { state.queueView = btn.dataset.reviewView; state.expandedId = null; renderMain(); });
+    <div class="review-tabs">${Object.entries(labels).map(([key, label]) => `<button type="button" class="btn ${state.queueView === key ? 'btn-primary' : ''}" data-review-view="${key}" aria-pressed="${state.queueView === key}">${label} ${state.meta.counts[key] ?? 0}</button>`).join('')}</div>
+    ${claimBrowserHtml('queue', rows, total ? '当前筛选无结果。' : '此分类暂无卡片。')}`;
+  document.querySelectorAll('[data-review-view]').forEach((button) => {
+    button.onclick = () => {
+      state.queueView = button.dataset.reviewView;
+      state.previewId.queue = undefined;
+      renderMain();
+      $(`[data-review-view="${state.queueView}"]`)?.focus({ preventScroll: true });
+    };
+  });
 
   bindSortSelect('queue', renderMain);
-  bindQueueEvents();
-  if (expandedId) {
-    const card = state.claims.find((row) => row.id === expandedId);
-    if (card) await fillExpandedQuote(expandedId, card.path);
-  }
-}
-
-function queueCardHtml(row, expanded, today) {
-  const due = dueLabel(row.review_due, today);
-  const actions = [
-    !state.readonly && row.status === 'asserted' && `<button type="button" class="btn btn-primary btn-sm" data-act="reviewed" data-id="${esc(row.id)}">本次处理完成，下次 90 天后</button>`,
-    `<button type="button" class="btn btn-sm" data-act="detail" data-id="${esc(row.id)}">打开详情</button>`,
-    !state.readonly && row.status === 'asserted' && `<button type="button" class="btn btn-sm" data-act="postpone" data-id="${esc(row.id)}">顺延 30 天</button>`,
-    !state.readonly && row.status === 'asserted' && state.queueView !== 'today' && '<button type="button" class="btn btn-sm" data-act="today" data-id="' + esc(row.id) + '">今天处理</button>',
-  ].filter(Boolean).join('');
-  return `
-    <div class="card status-${esc(row.status)}" data-id="${esc(row.id)}">
-      <div class="card-row">
-        <span class="card-title">${esc(row.title)}</span>
-        <span class="card-meta">
-          ${due ? `<span class="due">${esc(due)}</span>` : ''}
-          ${stanceBadgeHtml(row.stance)}
-          ${badgeHtml(row.status)}
-        </span>
-      </div>
-      ${expanded ? `
-        <div class="card-expanded" data-expanded="${esc(row.id)}">
-          <div class="expanded-body"><span class="field-hint">加载证据…</span></div>
-          <div class="card-actions">${actions}</div>
-        </div>` : ''}
-    </div>`;
-}
-
-function bindQueueEvents() {
-  $('#main').querySelectorAll('.card:not(.clickable) .card-row').forEach((rowEl) => {
-    rowEl.addEventListener('click', (event) => {
-      if (event.target.closest('button')) return;
-      const id = rowEl.closest('.card').dataset.id;
-      state.expandedId = state.expandedId === id ? null : id;
-      renderMain();
-    });
-  });
-  $('#main').querySelectorAll('[data-act]').forEach((btn) => {
-    btn.addEventListener('click', () => runCardAction(btn.dataset.act, btn.dataset.id));
-  });
-  bindTagButtons();
-}
-
-async function fillExpandedQuote(id, relPath) {
-  const container = $(`[data-expanded="${CSS.escape(id)}"] .expanded-body`);
-  if (!container) return;
-  try {
-    const card = state.detailCache.get(id) ?? await api(`/api/claims/${encodeURIComponent(id)}`);
-    state.detailCache.set(id, card);
-    const first = card.evidence?.[0];
-    const target = $(`[data-expanded="${CSS.escape(id)}"] .expanded-body`);
-    if (!target) return;
-    target.innerHTML = first
-      ? `<blockquote class="quote-block md md-quote">${renderMarkdown(first.quote)}</blockquote>
-         <span class="locator">${esc(first.locator)} · ${esc(first.source.replace(/^library\//, ''))}</span>`
-      : '<span class="field-hint">此卡没有证据条目。</span>';
-  } catch {
-    if (container.isConnected) container.innerHTML = '<span class="field-hint">证据加载失败。</span>';
-  }
-}
-
-async function runCardAction(action, id) {
-  try {
-    if (action === 'edit' || action === 'detail') {
-      location.hash = `#/claim/${encodeURIComponent(id)}`;
-      return;
-    }
-    if (action === 'today') {
-      await api('/api/claims/' + encodeURIComponent(id) + '/today', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ actor: 'local' }) });
-      toast('已安排今天处理；验证状态未改变。');
-    } else if (action === 'reviewed') {
-      await api(`/api/claims/${encodeURIComponent(id)}/reviewed`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ actor: 'local' }),
-      });
-      toast('已安排下次 90 天后；验证状态未改变。');
-    } else if (action === 'postpone') {
-      await api(`/api/claims/${encodeURIComponent(id)}/postpone`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ actor: 'local', days: 30 }),
-      });
-      toast(`已顺延：${id}（review_due → 今天 + 30 天）`);
-    }
-    state.detailCache.delete(id);
-    await refresh();
-  } catch (error) {
-    toast(`操作失败：${error.message}`);
-  }
+  bindClaimBrowser('queue');
 }
 
 // ---------------------------------------------------------------- claims --
 
 function renderClaims() {
   const rows = allRows();
-  const today = state.meta.today;
+  const consoleView = activeLayout() === 'console';
   $('#main').innerHTML = `
     <div class="view-head">
-      <h1>全部 Claim</h1>
-      <span class="sub">筛选后 ${rows.length} 张 / 全库 ${state.meta.total} 张 · ${SORT_LABELS[state.sortBy]}</span>
+      <h1>${consoleView ? 'Claim 索引' : '全部 Claim'}</h1>
+      <span class="sub">筛选后 ${rows.length} 张 / 全库 ${state.meta.total} 张</span>
       <span class="view-tools">${sortSelectHtml(state.sortBy, 'claims')}</span>
     </div>
-    ${rows.length === 0
-      ? '<div class="empty-state">没有匹配的 claim。</div>'
-      : `<div class="card-list">${rows.map((row) => `
-          <div class="card clickable status-${esc(row.status)}" data-id="${esc(row.id)}">
-            <div class="card-row">
-              <span class="card-title">${esc(row.title)}</span>
-              <span class="card-meta">
-                ${dueLabel(row.review_due, today) ? `<span class="due">${esc(dueLabel(row.review_due, today))}</span>` : ''}
-                ${tagsHtml(row.tags, false, 3)}
-                ${stanceBadgeHtml(row.stance)}
-                ${badgeHtml(row.status)}
-              </span>
-            </div>
-          </div>`).join('')}
-        </div>`}`;
+    ${consoleView ? consoleFiltersHtml() : ''}
+    ${claimBrowserHtml('claims', rows, '没有匹配的 Claim。')}`;
 
   bindSortSelect('claims', renderMain);
-  $('#main').querySelectorAll('.card.clickable').forEach((cardEl) => {
-    cardEl.addEventListener('click', (event) => {
-      if (event.target.closest('.tag-btn')) return;
-      location.hash = `#/claim/${encodeURIComponent(cardEl.dataset.id)}`;
+  bindClaimBrowser('claims');
+  document.querySelectorAll('[data-console-status]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const value = button.dataset.consoleStatus;
+      state.statuses = new Set(value === 'all' ? CLAIM_STATUSES : [value]);
+      render();
+      $(`[data-console-status="${value}"]`)?.focus({ preventScroll: true });
     });
   });
-  bindTagButtons();
 }
 
-function bindTagButtons() {
-  $('#main').querySelectorAll('.tag-btn').forEach((btn) => {
-    btn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      state.activeTag = btn.dataset.tag;
-      render();
+function consoleFiltersHtml() {
+  const labels = { all: '全部', asserted: '未签署', verified: '已签署', refuted: '已推翻', stale: '待处理' };
+  const current = state.statuses.size === CLAIM_STATUSES.length ? 'all'
+    : state.statuses.size === 1 ? [...state.statuses][0] : null;
+  return `<div class="console-filters" role="group" aria-label="按状态快速筛选">
+    ${Object.entries(labels).map(([key, label]) => `<button class="btn btn-sm" type="button" data-console-status="${key}" aria-pressed="${key === current}">${label}</button>`).join('')}
+  </div>`;
+}
+
+function claimLink(id) {
+  return `#/claim/${encodeURIComponent(id)}`;
+}
+
+function previewControl(row, expanded, content, className) {
+  return `<button type="button" class="${className}" data-preview-id="${esc(row.id)}"
+    aria-expanded="${expanded}"${expanded ? ' aria-controls="claim-preview"' : ''}>${content}</button>`;
+}
+
+function claimBrowserHtml(view, rows, emptyMessage) {
+  if (rows.length === 0) return `<p class="empty-state">${emptyMessage}</p>`;
+  const layout = activeLayout();
+  const queue = view === 'queue';
+  const split = layout === 'workbench' && WORKBENCH_WIDE.matches;
+  const remembered = state.previewId[view];
+  const preview = queue || (layout === 'workbench' || layout === 'console');
+  const fallback = queue || split ? rows[0].id : null;
+  const selectedId = !preview || remembered === null ? null
+    : rows.find((row) => row.id === remembered)?.id ?? fallback;
+  if (remembered === undefined && selectedId) state.previewId[view] = selectedId;
+  const selected = rows.find((row) => row.id === selectedId);
+  const inspector = selected ? claimPreviewHtml(selected, split) : '';
+
+  if (layout === 'console' || layout === 'editorial') {
+    const consoleTable = layout === 'console';
+    return `<table class="claim-table" aria-label="Claim 列表">
+      <thead><tr><th scope="col">Claim</th><th scope="col">状态</th><th scope="col">立场</th>${consoleTable ? '<th scope="col" class="table-source">主要来源</th>' : ''}</tr></thead>
+      <tbody>${rows.map((row) => {
+        const current = row === selected;
+        return `<tr${current ? ' class="claim-selected"' : ''}>
+          <td>${consoleTable || queue ? previewControl(row, current, esc(row.title), 'table-claim-title')
+            : `<a class="table-claim-title" href="${claimLink(row.id)}">${esc(row.title)}</a>`}</td>
+          <td>${badgeHtml(row.status, true)}</td><td><span class="table-stance" title="${esc(STANCE_LABELS[row.stance] ?? row.stance)}">${esc(row.stance)}</span></td>
+          ${consoleTable ? `<td class="table-source">${esc(row.note?.split('#')[0].split('/').at(-1) || row.paper || '—')}</td>` : ''}
+        </tr>${current ? `<tr class="table-preview-row"><td colspan="${consoleTable ? 4 : 3}">${inspector}</td></tr>` : ''}`;
+      }).join('')}</tbody></table>`;
+  }
+
+  const list = `<ul class="card-list claim-list">${rows.map((row) => {
+    const current = row === selected;
+    const content = `<span class="card-title">${esc(row.title)}</span>
+      <span class="card-meta">${badgeHtml(row.status)}${stanceBadgeHtml(row.stance)}${queue ? '' : tagsHtml(row.tags, 3)}</span>`;
+    return `<li class="card claim-card status-${esc(row.status)}${current ? ' claim-selected' : ''}">
+      ${preview ? previewControl(row, current, content, 'card-row claim-row-control')
+        : `<a class="card-row claim-row-control" href="${claimLink(row.id)}">${content}</a>`}
+      ${current && !split ? inspector : ''}
+    </li>`;
+  }).join('')}</ul>`;
+  if (!split) return list;
+  return `<div class="claim-workbench">${list}
+    <aside class="claim-inspector" aria-label="Claim 预览">${inspector || '<p class="empty-state">选择一条 Claim 查看适用范围与证据。</p>'}</aside>
+  </div>`;
+}
+
+function claimPreviewHtml(row, split) {
+  return `<section class="claim-preview" id="claim-preview" data-id="${esc(row.id)}" aria-label="Claim 预览">
+    ${split ? `<h2>${esc(row.title)}</h2><div class="chip-row">${badgeHtml(row.status)}${stanceBadgeHtml(row.stance)}</div>` : ''}
+    <div class="claim-preview-content"><span class="field-hint" role="status">正在读取证据…</span></div>
+    <div class="card-actions"><a class="btn btn-sm" href="${claimLink(row.id)}">打开详情</a></div>
+  </section>`;
+}
+
+function bindClaimBrowser(view) {
+  const main = $('#main');
+  main.querySelectorAll('[data-preview-id]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.dataset.previewId;
+      state.previewId[view] = button.getAttribute('aria-expanded') === 'true' ? null : id;
+      renderMain();
+      const nextButton = $(`[data-preview-id="${CSS.escape(id)}"]`, main);
+      nextButton?.focus({ preventScroll: true });
+      nextButton?.scrollIntoView({ block: 'nearest' });
     });
   });
+  const preview = $('#claim-preview', main);
+  if (preview) loadClaimPreview(preview, view === 'queue');
+}
+
+async function loadClaimPreview(preview, showEvidenceByDefault) {
+  const id = preview.dataset.id;
+  const content = $('.claim-preview-content', preview);
+  try {
+    const card = state.detailCache.get(id) ?? await api(`/api/claims/${encodeURIComponent(id)}`);
+    if (!preview.isConnected) return;
+    state.detailCache.set(id, card);
+    const evidence = card.evidence?.[0];
+    const open = state.previewEvidence.get(id) ?? showEvidenceByDefault;
+    content.innerHTML = `<div class="preview-scope">
+      <h3>适用范围</h3><div class="md md-compact">${renderMarkdown(card.scope, card.path)}</div>
+      </div>${evidence ? `<div class="preview-evidence">
+        <h3>${card.evidence.length > 1 ? '首条证据' : '证据'}</h3>
+        <div class="locator">${esc(evidence.locator)}</div>
+        ${evidenceReferenceHtml(evidence)}
+        <details class="preview-quote"${open ? ' open' : ''}><summary>证据摘录</summary>
+          <blockquote class="quote-block md md-quote">${renderMarkdown(evidence.quote, card.path)}</blockquote>
+        </details></div>` : '<p class="field-hint">此卡没有证据条目。</p>'}`;
+    const quote = $('.preview-quote', content);
+    quote?.addEventListener('toggle', () => state.previewEvidence.set(id, quote.open));
+    bindImageZoom(content);
+  } catch {
+    if (preview.isConnected) content.innerHTML = '<span class="field-hint">证据加载失败。</span>';
+  }
 }
 
 // ---------------------------------------------------------------- detail --
+
+function evidenceReferenceHtml(item) {
+  return `<div>${sourceLink(item.source)} · <span class="badge badge-stance">${item.relation === 'supports' ? '支持' : '反对'}</span></div>`;
+}
 
 function evidenceItemHtml(item) {
   return `
     <div class="evidence-item">
       <blockquote class="quote-block md md-quote">${renderMarkdown(item.quote)}</blockquote>
       <div><span class="locator">${esc(item.locator)}</span></div>
-      <div>${sourceLink(item.source)} · <span class="badge badge-stance">${esc(item.relation === 'supports' ? '支持' : '反对')}</span></div>
+      ${evidenceReferenceHtml(item)}
     </div>`;
 }
 
 async function renderDetail(id) {
   const sidebar = $('#sidebar');
   sidebar.classList.add('hidden');
+  const route = location.hash;
   let card;
   try {
     // Always re-read: the file on disk is the source of truth and may have
     // been edited by hand since the last visit.
     card = await api(`/api/claims/${encodeURIComponent(id)}`);
-    if (location.hash !== `#/claim/${encodeURIComponent(id)}`) return;
+    if (location.hash !== route) return;
   } catch (error) {
+    if (location.hash !== route) return;
     $('#main').innerHTML = `<div class="empty-state">${esc(error.message)}</div>
       <div style="text-align:center"><a class="back-link" href="#/claims">← 返回列表</a></div>`;
     return;
@@ -613,52 +714,66 @@ async function renderDetail(id) {
   state.detailCache.set(id, card);
   const editable = !state.readonly && card.status === 'asserted';
   const canSign = editable && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
-  const today = state.meta.today;
-  const due = card.status === 'verified' ? '' : dueLabel(card.review_due, today);
 
   $('#main').innerHTML = `
     <button class="back-link btn btn-quiet" type="button" data-go-back>← 返回上一页</button>
     <div class="detail-grid single">
-      <div class="detail-col">
-        <span class="mono" style="color:var(--text-muted)">${esc(card.id)}</span>
-        <h1 class="detail-title">${esc(card.title)}</h1>
-        <div class="chip-row">${badgeHtml(card.status)} ${stanceBadgeHtml(card.stance)}
-          ${state.readonly ? '<span class="badge badge-stance">只读</span>' : ''}
-          ${due ? `<span class="due">${esc(due)}</span>` : ''}
-          ${card.status === 'verified' ? `<span class="due">${esc(card.signoff?.by)} · ${esc(card.signoff?.at)}</span>` : ''}
-        </div>
-        <div class="card-actions">${editable ? '<button class="btn btn-primary" type="button" id="start-edit">编辑这张卡</button>' : ''}
-          ${canSign ? '<button class="btn" type="button" id="start-signoff">签署</button>' : ''}
-          <a class="btn btn-sm" target="_blank" rel="noopener" href="/api/resource?path=${encodeURIComponent(card.path)}">查看源文件</a></div>
-        <p class="field-hint">验证状态与当前立场相互独立。高风险选型、部署和方案只使用 verified。</p>
-        <div class="meta-block">
-          ${card.paper ? `<div class="meta-item"><div class="label">paper</div><div>${esc(card.paper)}</div></div>` : ''}
-          ${card.tags?.length ? `<div class="meta-item"><div class="label">tags</div><div class="chip-row">${tagsHtml(card.tags)}</div></div>` : ''}
+      <article class="detail-col claim-article">
+        <header class="claim-header">
+          <span class="locator">${esc(card.id)}</span>
+          <h1 class="detail-title">${esc(card.title)}</h1>
+          <div class="chip-row">${badgeHtml(card.status)} ${stanceBadgeHtml(card.stance)}
+            ${state.readonly ? '<span class="badge badge-stance">只读</span>' : ''}
+            ${card.status === 'verified' ? `<span class="due">${esc(card.signoff?.by)} · ${esc(card.signoff?.at)}</span>` : ''}
+          </div>
+          <div class="card-actions">${editable ? '<button class="btn btn-primary" type="button" id="start-edit">编辑这张卡</button>' : ''}
+            ${canSign ? '<button class="btn" type="button" id="start-signoff">签署</button>' : ''}
+            <a class="btn btn-sm" target="_blank" rel="noopener" href="/api/resource?path=${encodeURIComponent(card.path)}">查看源文件</a>
+            <button class="btn btn-sm btn-quiet claim-evidence-jump" type="button" id="jump-evidence">跳到证据 ↓</button>
+          </div>
+          <p class="field-hint">验证状态与当前立场相互独立。高风险选型、部署和方案只使用 verified。</p>
+        </header>
+        <section class="claim-context" aria-label="适用范围与证据">
+          <section class="claim-scope">
+            <h2 class="section-title">适用范围</h2>
+            <div class="md md-compact">${renderMarkdown(card.scope, card.path)}</div>
+          </section>
+          <section class="claim-evidence">
+            <h2 class="section-title" id="claim-evidence" tabindex="-1">证据来源</h2>
+            ${(card.evidence ?? []).map(evidenceItemHtml).join('')}
+          </section>
           ${card.note ? `
-            <div class="meta-item">
+            <div class="meta-item claim-reference">
               <div class="label">来源笔记</div>
               <div class="mono">${sourceLink(card.note)}</div>
               <div><button type="button" class="btn btn-sm" id="note-toggle">展开笔记</button></div>
               <div id="note-panel" class="note-panel" hidden></div>
             </div>` : ''}
-          <div class="meta-item"><div class="label">限定条件（scope）</div><div class="md md-compact">${renderMarkdown(card.scope, card.path)}</div></div>
-        </div>
-        <p class="section-title">证据来源</p>
-        ${(card.evidence ?? []).map((item) => evidenceItemHtml(item)).join('')}
-        ${card.falsifiers?.length ? `
-          <p class="section-title">可推翻条件（falsifiers）</p>
-          <ol class="falsifier-list">${card.falsifiers.map((item) => `<li><div class="md md-compact">${renderMarkdown(item)}</div></li>`).join('')}</ol>` : ''}
-        ${(card.related?.length) ? `
-          <p class="section-title">关联 claim</p>
-          <div class="chip-row">${card.related.map((relId) => `<a class="chip" href="#/claim/${encodeURIComponent(relId)}">${esc(relId)}</a>`).join('')}</div>` : ''}
-        <p class="section-title">正文</p>
-        <div class="md">${renderMarkdown(card.body, card.path)}</div>
-      </div>
-
+        </section>
+        <section class="claim-prose">
+          <h2 class="section-title">正文</h2>
+          <div class="md">${renderMarkdown(card.body, card.path)}</div>
+          ${card.falsifiers?.length ? `
+            <h2 class="section-title">可推翻条件（falsifiers）</h2>
+            <ol class="falsifier-list">${card.falsifiers.map((item) => `<li><div class="md md-compact">${renderMarkdown(item)}</div></li>`).join('')}</ol>` : ''}
+          ${card.related?.length ? `
+            <h2 class="section-title">关联 Claim</h2>
+            <div class="chip-row">${card.related.map((relId) => `<a class="chip" href="${claimLink(relId)}">${esc(relId)}</a>`).join('')}</div>` : ''}
+          ${card.paper || card.tags?.length ? `<div class="meta-block">
+            ${card.paper ? `<div class="meta-item"><div class="label">论文出处</div><div>${esc(card.paper)}</div></div>` : ''}
+            ${card.tags?.length ? `<div class="meta-item"><div class="label">Tags</div><div class="chip-row">${tagsHtml(card.tags)}</div></div>` : ''}
+          </div>` : ''}
+        </section>
+      </article>
     </div>`;
 
   bindNoteToggle(card);
   $('[data-go-back]').onclick = goBack;
+  $('#jump-evidence').onclick = () => {
+    const heading = $('#claim-evidence');
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView();
+  };
   bindImageZoom($('#main'));
   if (canSign) $('#start-signoff').onclick = () => openSignoffDialog(card);
   if (editable) $('#start-edit').onclick = () => {
@@ -790,7 +905,6 @@ function editPanelHtml(card) {
           <select id="f-stance">
             ${['adopt', 'trial', 'watch', 'avoid'].map((s) => `<option value="${s}" ${card.stance === s ? 'selected' : ''}>${esc(STANCE_LABELS[s])}</option>`).join('')}
           </select></div>
-        <div class="field"><label>下次处理日期（不代表验证通过）</label><input id="f-due" type="date" value="${esc(card.review_due ?? '')}"></div>
       </div>
       <div class="field"><label>tags（逗号分隔）</label><input id="f-tags" value="${esc((card.tags ?? []).join(', '))}" spellcheck="false"></div>
       <div class="field"><label>限定条件（scope）</label><textarea id="f-scope" rows="3">${esc(card.scope)}</textarea></div>
@@ -821,7 +935,6 @@ function readEditForm() {
   return {
       title: $('#f-title').value,
       stance: $('#f-stance').value,
-      review_due: $('#f-due').value,
       tags: $('#f-tags').value.split(',').map((s) => s.trim()).filter(Boolean),
       scope: $('#f-scope').value,
       paper: $('#f-paper').value,
@@ -930,11 +1043,6 @@ const NEW_CARD_BODY = [
   '按日期记录实际完成的核对与未解决事项；没有记录时不虚构。',
 ].join('\n');
 
-function addDaysLocal(dateStr, days) {
-  const [year, month, day] = dateStr.split('-').map(Number);
-  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
-}
-
 function renderNew() {
   if (state.readonly) {
     $('#main').innerHTML = '<div class="empty-state">只读模式，无法新建 claim。<br>请在桌面端可写实例中操作。</div>';
@@ -942,7 +1050,6 @@ function renderNew() {
   }
   const sidebar = $('#sidebar');
   sidebar.classList.add('hidden');
-  const defaultDue = addDaysLocal(state.meta.today, 90);
   $('#main').innerHTML = `
     <a class="back-link" href="#/claims">← 返回列表</a>
     <div class="detail-col" style="max-width:860px">
@@ -961,7 +1068,6 @@ function renderNew() {
               ${['adopt', 'trial', 'watch', 'avoid'].map((s) => `<option value="${s}" ${s === 'watch' ? 'selected' : ''}>${esc(STANCE_LABELS[s])}</option>`).join('')}
             </select>
             <span class="field-hint">adopt 采用 / trial 试验 / watch 关注 / avoid 避免；不替代验证状态，也不越过 verified 的高风险使用门槛</span></div>
-          <div class="field"><label>下次处理日期（不代表验证通过）</label><input id="n-due" type="date" value="${esc(defaultDue)}"></div>
         </div>
         <div class="field-row">
           <div class="field"><label>tags（逗号分隔）</label><input id="n-tags" spellcheck="false"></div>
@@ -1058,7 +1164,6 @@ function renderNew() {
       id: $('#n-id').value.trim(),
       title: $('#n-title').value,
       stance: $('#n-stance').value,
-      review_due: $('#n-due').value,
       tags: $('#n-tags').value.split(',').map((s) => s.trim()).filter(Boolean),
       related: $('#n-related').value.split(',').map((s) => s.trim()).filter(Boolean),
       scope: $('#n-scope').value,
@@ -1099,14 +1204,30 @@ function renderNew() {
 const shareState = {
   selectedNotes: new Set(),
   selectedClaims: new Set(),
+  mode: 'export',
+  source: 'note',
+  query: { note: '', claim: '' },
   list: null,
 };
+let shareRenderRequest = 0;
 
-function shareRow(label, sub, checked, datasetAttrs, extraClass = '') {
-  return `<label class="share-row ${extraClass}">
+function shareRow(label, metadataHtml, checked, datasetAttrs) {
+  return `<label class="share-row">
     <input type="checkbox" ${checked ? 'checked' : ''} ${datasetAttrs}>
-    <span class="share-row-text"><b>${esc(label)}</b>${sub ? `<span class="share-sub">${esc(sub)}</span>` : ''}</span>
+    <span class="share-row-text"><strong>${esc(label)}</strong>${metadataHtml}</span>
   </label>`;
+}
+
+function shareNoteRow(note) {
+  return shareRow(note.title, `<code class="share-path">${esc(note.path)}</code>`,
+    shareState.selectedNotes.has(note.path), `data-note="${esc(note.path)}"`);
+}
+
+function shareClaimRow(claim) {
+  const metadata = `<span class="share-claim-meta"><code class="share-path">${esc(claim.id)}</code>
+    <span class="share-claim-tags">${badgeHtml(claim.status, true)}${stanceBadgeHtml(claim.stance)}</span>
+  </span>`;
+  return shareRow(claim.title, metadata, shareState.selectedClaims.has(claim.id), `data-claim="${esc(claim.id)}"`);
 }
 
 function shareFilterList(rows, query) {
@@ -1120,87 +1241,215 @@ function shareReportList(title, rows, format) {
   return `<div class="share-group"><h3>${esc(title)}（${rows.length}）</h3><ul class="share-list">${rows.map(format).join('')}</ul></div>`;
 }
 
+function shareSourcePane(key, label) {
+  const searchLabel = key === 'claim' ? '查找 Claim' : `查找${label}`;
+  return `<div id="share-${key}-pane" data-share-source-pane="${key}"${shareState.source === key ? '' : ' hidden'}>
+    <input id="share-${key}-filter" class="share-filter" type="search" aria-label="${searchLabel}" placeholder="${searchLabel}…" value="${esc(shareState.query[key])}" autocomplete="off">
+    <label class="share-select-all">
+      <input id="share-${key}-all" type="checkbox" aria-controls="share-${key}-list">
+      全选当前列表
+    </label>
+    <div id="share-${key}-list" class="share-rows"></div>
+  </div>`;
+}
+
 async function renderShare() {
   const host = $('#main');
+  const request = ++shareRenderRequest;
   if (!shareState.list) {
-    try { shareState.list = await api('/api/share/list'); }
-    catch (error) { host.innerHTML = `<div class="empty-state">分享列表读取失败：${esc(error.message)}</div>`; return; }
+    host.innerHTML = '<p class="empty-state" role="status">正在读取分享列表…</p>';
+    try {
+      const list = await api('/api/share/list');
+      if (request !== shareRenderRequest || location.hash !== '#/share') return;
+      shareState.list = list;
+    } catch (error) {
+      if (request === shareRenderRequest && location.hash === '#/share') host.innerHTML = `<p class="empty-state">分享列表读取失败：${esc(error.message)}</p>`;
+      return;
+    }
   }
-  const { notes, claims } = shareState.list;
-  const noteRows = notes.filter((n) => n.kind === 'note').map((n) => ({ ...n, search: `${n.path} ${n.title}`.toLowerCase(), selected: shareState.selectedNotes.has(n.path) }));
-  const claimRows = claims.map((c) => ({ ...c, search: `${c.id} ${c.title} ${(c.tags ?? []).join(' ')}`.toLowerCase(), selected: shareState.selectedClaims.has(c.id) }));
-  host.innerHTML = `
-  <div class="share-layout">
-    <section class="card share-panel">
-      <h2>导出分享包（.ka）</h2>
-      <p class="share-hint">勾选要分享的笔记或 Claim，预览确认随包依赖后，导出到当前库的 <code>exports/</code>。接收方可用 KnowledgeAnchor 导入，或把 .ka 改名为 .zip 直接解压阅读。</p>
-      <div class="share-columns">
-        <div class="share-col">
-          <div class="share-col-head"><h3>笔记</h3><input id="share-note-filter" class="share-filter" type="search" placeholder="筛选笔记…" autocomplete="off"></div>
-          <div id="share-note-list" class="share-rows">${noteRows.map((n) => shareRow(n.title, n.path, n.selected, `data-note="${esc(n.path)}"`)).join('') || '<div class="empty-state">没有笔记</div>'}</div>
-        </div>
-        <div class="share-col">
-          <div class="share-col-head"><h3>Claim</h3><input id="share-claim-filter" class="share-filter" type="search" placeholder="筛选 claim…" autocomplete="off"></div>
-          <div id="share-claim-list" class="share-rows">${claimRows.map((c) => shareRow(c.title, `${c.id} · ${c.status} · ${c.stance}`, c.selected, `data-claim="${esc(c.id)}"`)).join('') || '<div class="empty-state">没有 claim</div>'}</div>
-        </div>
-      </div>
-      <div class="card-actions">
-        <span id="share-count" class="share-sub"></span>
-        <button id="share-preview-btn" class="btn btn-primary" type="button">生成导出预览</button>
-      </div>
-    </section>
-    <section class="card share-panel">
-      <h2>导入分享包</h2>
-      <p class="share-hint">从本地选择 .ka 或同格式的 .zip 文件；先校验格式、清单与校验值，再预览能合入的内容，确认后写入当前库。</p>
-      <input id="share-file" type="file" accept=".ka,.zip">
-      <div class="card-actions">
-        <button id="share-import-btn" class="btn btn-primary" type="button" disabled>校验并预览</button>
-      </div>
-      <div id="share-import-status" class="share-sub"></div>
-    </section>
-  </div>`;
+  if (location.hash !== '#/share') return;
 
-  const updateCount = () => {
-    $('#share-count').textContent = `已选 ${shareState.selectedNotes.size} 篇笔记、${shareState.selectedClaims.size} 个 Claim`;
-    $('#share-preview-btn').disabled = !shareState.selectedNotes.size && !shareState.selectedClaims.size;
+  const { notes, claims } = shareState.list;
+  const groups = {
+    note: {
+      label: '笔记',
+      rows: notes.filter((note) => note.kind === 'note').map((note) => ({ id: note.path, title: note.title, path: note.path, search: `${note.path} ${note.title}` })),
+      renderRow: shareNoteRow,
+      selection: shareState.selectedNotes,
+    },
+    claim: {
+      label: 'Claim',
+      rows: claims.map((claim) => ({ ...claim, search: `${claim.id} ${claim.title} ${(claim.tags ?? []).join(' ')}` })),
+      renderRow: shareClaimRow,
+      selection: shareState.selectedClaims,
+    },
   };
-  host.querySelectorAll('input[data-note]').forEach((box) => box.addEventListener('change', () => {
-    if (box.checked) shareState.selectedNotes.add(box.dataset.note); else shareState.selectedNotes.delete(box.dataset.note);
-    updateCount();
+  for (const group of Object.values(groups)) {
+    group.byId = new Map(group.rows.map((row) => [row.id, row]));
+    for (const id of group.selection) {
+      if (!group.byId.has(id)) group.selection.delete(id);
+    }
+  }
+
+  host.innerHTML = `
+    <div class="share-layout">
+      <header class="share-header">
+        <h1>分享</h1>
+        <div class="share-modes" role="group" aria-label="分享操作">
+          <button type="button" data-share-mode="export" aria-controls="share-export">导出分享包</button>
+          <button type="button" data-share-mode="import" aria-controls="share-import">导入分享包</button>
+        </div>
+      </header>
+      <div class="share-split" id="share-export" data-share-pane="export">
+        <section class="share-source" aria-labelledby="share-source-title">
+          <h2 id="share-source-title">从知识库挑选</h2>
+          <div class="share-source-tabs" role="group" aria-label="条目类别">
+            ${Object.entries(groups).map(([key, group]) => `<button type="button" data-share-source="${key}" aria-controls="share-${key}-pane">
+              ${group.label} <span>${group.rows.length}</span>
+            </button>`).join('')}
+          </div>
+          ${Object.entries(groups).map(([key, { label }]) => shareSourcePane(key, label)).join('')}
+        </section>
+        <aside class="share-receipt" aria-labelledby="share-receipt-title">
+          <div class="share-receipt-head"><h2 id="share-receipt-title">包内清单</h2><code>.ka</code></div>
+          <p id="share-count" class="share-sub" aria-live="polite"></p>
+          <div id="share-selected"></div>
+          <div class="share-receipt-foot">
+            <button id="share-preview-btn" class="btn btn-primary" type="button">预览分享包 <span aria-hidden="true">→</span></button>
+            <p class="share-sub">${state.readonly ? '预览和导出可在本机可写网页进行。' : '预览会列出随包依赖。导出后保存在当前库的 <code>exports/</code>。'}</p>
+            <details class="share-format">
+              <summary>接收方如何打开</summary>
+              <p>在 KnowledgeAnchor 里导入，或将 <code>.ka</code> 改为 <code>.zip</code> 后解压。</p>
+            </details>
+          </div>
+        </aside>
+      </div>
+      <div class="share-split" id="share-import" data-share-pane="import">
+        <section class="share-source" aria-labelledby="share-file-title">
+          <h2 id="share-file-title">选择分享包</h2>
+          <p class="share-description">支持 <code>.ka</code> 和同格式的 <code>.zip</code>。</p>
+          <div class="share-file-area">
+            <input id="share-file" class="share-file" type="file" accept=".ka,.zip" aria-label="选择分享包文件"${state.readonly ? ' disabled' : ''}>
+            <div id="share-import-status" class="share-import-status share-sub" aria-live="polite"></div>
+          </div>
+          <button id="share-import-btn" class="btn btn-primary" type="button" disabled>校验并预览 <span aria-hidden="true">→</span></button>
+          ${state.readonly ? '<p class="share-sub">请在本机可写网页导入分享包。</p>' : ''}
+        </section>
+        <aside class="share-receipt share-import-guide">
+          <div class="share-receipt-head"><h2>导入规则</h2></div>
+          <dl>
+            <dt>检查文件</dt><dd>验证格式、清单和校验值。</dd>
+            <dt>确认后写入当前库</dt><dd>内容相同的文件会跳过。同名冲突时保留库里的原件。</dd>
+          </dl>
+        </aside>
+      </div>
+    </div>`;
+
+  function syncSharePanels() {
+    host.querySelectorAll('[data-share-mode]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.shareMode === shareState.mode)));
+    host.querySelectorAll('[data-share-pane]').forEach((pane) => { pane.hidden = pane.dataset.sharePane !== shareState.mode; });
+    host.querySelectorAll('[data-share-source]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.shareSource === shareState.source)));
+    host.querySelectorAll('[data-share-source-pane]').forEach((pane) => { pane.hidden = pane.dataset.shareSourcePane !== shareState.source; });
+  }
+
+  host.querySelectorAll('[data-share-mode]').forEach((button) => button.addEventListener('click', () => {
+    shareState.mode = button.dataset.shareMode;
+    syncSharePanels();
   }));
-  host.querySelectorAll('input[data-claim]').forEach((box) => box.addEventListener('change', () => {
-    if (box.checked) shareState.selectedClaims.add(box.dataset.claim); else shareState.selectedClaims.delete(box.dataset.claim);
-    updateCount();
+  host.querySelectorAll('[data-share-source]').forEach((button) => button.addEventListener('click', () => {
+    shareState.source = button.dataset.shareSource;
+    syncSharePanels();
   }));
-  updateCount();
-  for (const [inputId, listId, key, renderRow] of [
-    ['share-note-filter', 'share-note-list', 'data-note', (n, checked) => shareRow(n.title, n.path, checked, `data-note="${esc(n.path)}"`)],
-    ['share-claim-filter', 'share-claim-list', 'data-claim', (c, checked) => shareRow(c.title, `${c.id} · ${c.status} · ${c.stance}`, checked, `data-claim="${esc(c.id)}"`)],
-  ]) {
-    const input = host.querySelector(`#${inputId}`);
-    const listEl = host.querySelector(`#${listId}`);
-    const rows = inputId === 'share-note-filter' ? noteRows : claimRows;
-    input.addEventListener('input', () => {
-      const filtered = shareFilterList(rows, input.value);
-      listEl.innerHTML = filtered.map((row) => renderRow(row, row.selected)).join('') || '<div class="empty-state">筛选无结果</div>';
-      listEl.querySelectorAll('input').forEach((box) => box.addEventListener('change', () => {
-        const keyName = box.getAttribute(key);
-        const selection = key === 'data-note' ? shareState.selectedNotes : shareState.selectedClaims;
-        if (box.checked) selection.add(keyName); else selection.delete(keyName);
-        updateCount();
-      }));
+  syncSharePanels();
+
+  const previewButton = $('#share-preview-btn', host);
+  const selectedList = $('#share-selected', host);
+  let previewBusy = false;
+
+  function syncSelectAll(key) {
+    const control = $(`#share-${key}-all`, host);
+    const boxes = host.querySelectorAll(`#share-${key}-list input[data-${key}]`);
+    const checked = [...boxes].filter((box) => box.checked).length;
+    control.disabled = boxes.length === 0;
+    control.checked = boxes.length > 0 && checked === boxes.length;
+    control.indeterminate = checked > 0 && checked < boxes.length;
+  }
+
+  function updateSelection() {
+    Object.keys(groups).forEach(syncSelectAll);
+    const noteCount = shareState.selectedNotes.size;
+    const claimCount = shareState.selectedClaims.size;
+    $('#share-count', host).textContent = `已选 ${noteCount} 篇笔记、${claimCount} 个 Claim`;
+    previewButton.disabled = state.readonly || previewBusy || noteCount + claimCount === 0;
+    selectedList.innerHTML = Object.entries(groups).map(([key, { label, selection, byId }]) => {
+      if (!selection.size) return '';
+      return `<section class="share-picked-group"><h3>${label}</h3><ul>${[...selection].map((id) => {
+        const { title } = byId.get(id);
+        return `<li><span>${esc(title)}</span>
+          <button class="share-remove" type="button" data-remove-kind="${key}" data-remove-id="${esc(id)}" aria-label="移除${esc(title)}">移除</button>
+        </li>`;
+      }).join('')}</ul></section>`;
+    }).join('') || '<p class="share-empty">勾选要放进分享包的笔记或 Claim。</p>';
+  }
+
+  for (const [key, { rows, renderRow, selection, label }] of Object.entries(groups)) {
+    const input = $(`#share-${key}-filter`, host);
+    const selectAll = $(`#share-${key}-all`, host);
+    const list = $(`#share-${key}-list`, host);
+    function renderRows() {
+      list.innerHTML = shareFilterList(rows, shareState.query[key]).map(renderRow).join('')
+        || `<p class="share-empty">${rows.length ? '没有匹配的条目' : `暂无${label}`}</p>`;
+      syncSelectAll(key);
+    }
+    function setChecked(box, checked) {
+      box.checked = checked;
+      const value = box.dataset[key];
+      if (checked) selection.add(value); else selection.delete(value);
+    }
+    renderRows();
+    input.addEventListener('input', () => { shareState.query[key] = input.value; renderRows(); });
+    selectAll.addEventListener('change', () => {
+      list.querySelectorAll(`input[data-${key}]`).forEach((box) => setChecked(box, selectAll.checked));
+      updateSelection();
+    });
+    list.addEventListener('change', (event) => {
+      setChecked(event.target, event.target.checked);
+      updateSelection();
     });
   }
+  selectedList.addEventListener('click', (event) => {
+    const remove = event.target.closest('[data-remove-id]');
+    if (!remove) return;
+    const { removeKind, removeId } = remove.dataset;
+    const index = [...selectedList.querySelectorAll('button')].indexOf(remove);
+    groups[removeKind].selection.delete(removeId);
+    const checkbox = $(`#share-${removeKind}-list [data-${removeKind}="${CSS.escape(removeId)}"]`, host);
+    if (checkbox) checkbox.checked = false;
+    updateSelection();
+    const remaining = selectedList.querySelectorAll('button');
+    const next = remaining[index] ?? remaining[remaining.length - 1]
+      ?? $(`#share-${shareState.source}-filter`, host);
+    next.focus({ preventScroll: true });
+  });
+  updateSelection();
 
-  $('#share-preview-btn').addEventListener('click', async () => {
-    const button = $('#share-preview-btn');
-    button.disabled = true;
+  previewButton.addEventListener('click', async () => {
+    const selection = { notes: [...shareState.selectedNotes], claims: [...shareState.selectedClaims] };
+    previewBusy = true;
+    previewButton.disabled = true;
+    previewButton.setAttribute('aria-busy', 'true');
     try {
-      const report = await api('/api/share/preview', { method: 'POST', body: JSON.stringify({ notes: [...shareState.selectedNotes], claims: [...shareState.selectedClaims] }) });
-      openExportPreviewDialog(report);
+      const report = await api('/api/share/preview', { method: 'POST', body: JSON.stringify(selection) });
+      if (previewButton.isConnected && shareState.mode === 'export') openExportPreviewDialog(report, selection);
     } catch (error) {
-      toast(`预览失败：${error.message}`);
-    } finally { button.disabled = false; }
+      if (previewButton.isConnected) toast(`预览失败：${error.message}`);
+    } finally {
+      previewBusy = false;
+      if (previewButton.isConnected) {
+        previewButton.removeAttribute('aria-busy');
+        previewButton.disabled = state.readonly || shareState.selectedNotes.size + shareState.selectedClaims.size === 0;
+      }
+    }
   });
 
   const fileInput = $('#share-file');
@@ -1209,20 +1458,24 @@ async function renderShare() {
   importBtn.addEventListener('click', async () => {
     if (!fileInput.files.length) return;
     importBtn.disabled = true;
+    fileInput.disabled = true;
     const file = fileInput.files[0];
     $('#share-import-status').textContent = '正在校验…';
     try {
       const buffer = await file.arrayBuffer();
       const report = await api('/api/share/import/preview', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: buffer });
-      openImportPreviewDialog(report, file.name);
+      if (importBtn.isConnected && shareState.mode === 'import') openImportPreviewDialog(report, file.name);
     } catch (error) {
       const details = error.details?.length ? `<ul class="share-list">${error.details.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>` : '';
-      $('#share-import-status').innerHTML = `<span class="form-error">校验未通过：${esc(error.message)}</span>${details}`;
-    } finally { importBtn.disabled = false; }
+      if (importBtn.isConnected) $('#share-import-status', host).innerHTML = `<div class="form-error">校验未通过：${esc(error.message)}${details}</div>`;
+    } finally {
+      fileInput.disabled = state.readonly;
+      importBtn.disabled = state.readonly;
+    }
   });
 }
 
-function openExportPreviewDialog(report) {
+function openExportPreviewDialog(report, selection) {
   const required = (row) => row.required ? '<span class="chip">必需</span>' : '<span class="chip chip-soft">可选</span>';
   const attachmentFormat = (a) => `<li><code>${esc(a.path)}</code> <span class="share-sub">来自 ${esc(a.fromNote)}</span>${a.exists ? '' : ' <span class="field-hint">缺失</span>'}</li>`;
   const noteFormat = (n) => `<li><code>${esc(n.path)}</code> ${required(n)} <span class="share-sub">${esc(n.reasons.join('；'))}（来自 ${esc(n.from)}）</span>
@@ -1240,7 +1493,7 @@ function openExportPreviewDialog(report) {
     ${shareReportList('自动附带的图片与附件', report.attachments, attachmentFormat)}
     ${shareReportList('来源 / 关联笔记（勾选随包）', report.suggestions.notes, noteFormat)}
     ${shareReportList('关联 / 引用 Claim（勾选随包）', report.suggestions.claims, claimFormat)}
-    ${shareReportList('核查材料证据（默认不随包）', report.suggestions.evidence, evidenceFormat)}
+    ${shareReportList('核查材料与实验结果（勾选随包）', report.suggestions.evidence, evidenceFormat)}
     ${shareReportList('缺失依赖', report.missing, (m) => `<li><code>${esc(m.dep)}</code> <span class="share-sub">被 ${esc(m.neededBy)} 需要</span></li>`)}
     ${report.warnings.length ? `<div class="share-group"><h3>提示（${report.warnings.length}）</h3><ul class="share-list">${report.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
     <p class="share-sub">依赖未随包的 Claim 不会导出，会列在导出结果的待处理列表里。</p>
@@ -1256,8 +1509,7 @@ function openExportPreviewDialog(report) {
     const button = event.target;
     button.disabled = true;
     const payload = {
-      notes: [...shareState.selectedNotes],
-      claims: [...shareState.selectedClaims],
+      ...selection,
       extraNotes: [...dialog.querySelectorAll('input[data-extra-note]:checked')].map((box) => box.dataset.extraNote),
       extraClaims: [...dialog.querySelectorAll('input[data-extra-claim]:checked')].map((box) => box.dataset.extraClaim),
       evidence: [...dialog.querySelectorAll('input[data-evidence]:checked')].map((box) => box.dataset.evidence),
@@ -1293,7 +1545,7 @@ function openExportResultDialog(result) {
 }
 
 function openImportPreviewDialog(report, filename) {
-  const kindLabel = { claim: 'Claim 卡', library: '库文件', nightshift: '核查材料', figure: '实验图表', manifest: '清单' };
+  const kindLabel = { claim: 'Claim 卡', library: '库文件', nightshift: '核查材料', figure: '实验图表', 'experiment-evidence': '实验结果', manifest: '清单' };
   const planList = (rows) => rows.map((r) => `<li><code>${esc(r.path)}</code> <span class="share-sub">${esc(kindLabel[r.kind] ?? r.kind ?? '')}${r.reasons ? '：' + esc(r.reasons.join('；')) : ''}</span></li>`).join('');
   const itemList = (item) => `<li><code>${esc(item.path)}</code> <span class="share-sub">${item.type === 'claim' ? esc(item.title ?? '') : '笔记'}</span></li>`;
   const dialog = document.createElement('dialog');
@@ -1320,6 +1572,7 @@ function openImportPreviewDialog(report, filename) {
       const result = await api('/api/share/import/apply', { method: 'POST', body: JSON.stringify({ stageId: report.stageId }) });
       dialog.close();
       await loadData();
+      if (location.hash === '#/share') await renderShare();
       const summary = `导入完成：新增 ${result.counts.add}，跳过 ${result.counts.skip}，冲突保留原件 ${result.counts.conflict}，待处理 ${result.counts.pending}。`;
       if (result.indexError) toast(`${summary} 注意：索引重建失败（${result.indexError}）`);
       else toast(summary);
@@ -1332,7 +1585,7 @@ function openImportPreviewDialog(report, filename) {
 }
 
 function openImportResultDialog(result) {
-  const kindLabel = { claim: 'Claim 卡', library: '库文件', nightshift: '核查材料', figure: '实验图表' };
+  const kindLabel = { claim: 'Claim 卡', library: '库文件', nightshift: '核查材料', figure: '实验图表', 'experiment-evidence': '实验结果' };
   const planList = (rows) => rows.map((r) => `<li><code>${esc(r.path)}</code> <span class="share-sub">${esc(kindLabel[r.kind] ?? r.kind ?? '')}${r.reasons ? '：' + esc(r.reasons.join('；')) : ''}</span></li>`).join('');
   const dialog = document.createElement('dialog');
   dialog.className = 'share-dialog';
@@ -1799,16 +2052,6 @@ function buildGraphView(data) {
         ctx.arc(node.x, node.y, node.r, 0, Math.PI * 2);
         ctx.fill();
       }
-      // due-for-review marker: a neutral dashed ring, no status judgement
-      if (node.kind === 'claim' && node.review_due && state.meta?.today && node.review_due <= state.meta.today) {
-        ctx.strokeStyle = cssVar('--text-muted');
-        ctx.lineWidth = 1.3;
-        ctx.setLineDash([3, 3]);
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, node.r + 3.5, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
       // sticky focus ring
       if (focusId === node.id) {
         ctx.strokeStyle = cssVar('--brand');
@@ -2061,6 +2304,7 @@ function buildGraphView(data) {
 
   graphRuntime = {
     canvas,
+    draw,
     pause,
     refilter,
     onWindowUp,
@@ -2072,7 +2316,7 @@ function buildGraphView(data) {
 
 // ---------------------------------------------------------------- router --
 
-let lastHash = location.hash || '#/materials';
+let lastHash = currentRoute();
 let visitedNavigation = false;
 let pendingScroll = null;
 let renderVersion = 0;
@@ -2107,34 +2351,49 @@ function watchForm(form) {
 async function renderMain() {
   graphRuntime?.pause();
   const version = ++renderVersion;
-  const hash = location.hash || '#/materials';
-  const isDetail = hash.startsWith('#/claim/') || hash.startsWith('#/note/') || hash === '#/new';
+  const hash = currentRoute();
+  const isHome = hash === HOME_ROUTE;
+  const isClaim = hash.startsWith('#/claim/');
+  const isNote = hash.startsWith('#/note/');
+  const isDetail = isClaim || isNote || hash === '#/new';
+  const isShare = hash === '#/share';
+  if (document.body.classList.contains('home-view') !== isHome) {
+    document.body.classList.toggle('home-view', isHome);
+    updateThemeColor();
+  }
   document.body.classList.toggle('detail-view', isDetail);
-  if (isDetail) { closeDrawer(); $('#sidebar').classList.add('hidden'); }
-  const navName = hash.startsWith('#/note/') || hash === '#/materials' ? 'materials' : hash.startsWith('#/claim/') || hash === '#/new' || hash === '#/claims' ? 'claims' : hash === '#/graph' ? 'graph' : hash === '#/share' ? 'share' : 'queue';
-  document.querySelectorAll('.nav a[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navName));
-  if (hash.startsWith('#/claim/')) await renderDetail(decodeURIComponent(hash.slice(8)));
-  else if (hash.startsWith('#/note/')) await renderNote(decodeURIComponent(hash.slice(7)));
+  document.body.classList.toggle('share-view', isShare);
+  if (isDetail || isShare || isHome) { closeDrawer(); $('#sidebar').classList.add('hidden'); }
+  syncCatalogHeader(hash);
+  const navName = isNote ? 'materials' : isDetail ? 'claims' : hash.slice(2);
+  document.querySelectorAll('.nav a[data-nav]').forEach((a) => {
+    const active = a.dataset.nav === navName;
+    a.classList.toggle('active', active);
+    if (active) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  if (isHome) renderHome($('#main'));
+  else if (isClaim) await renderDetail(decodeURIComponent(hash.slice(8)));
+  else if (isNote) await renderNote(decodeURIComponent(hash.slice(7)));
   else if (hash === '#/new') renderNew();
   else if (hash === '#/graph') {
     if (isMobile()) $('#main').innerHTML = '<div class="empty-state">图谱视图暂未适配移动端，请在桌面查看。</div>';
     else renderGraph();
   } else if (hash === '#/claims') renderClaims();
   else if (hash === '#/share') await renderShare();
-  else if (hash === '#/queue') await renderQueue();
+  else if (hash === '#/queue') renderQueue();
   else await renderMaterials();
   if (version === renderVersion) restoreScroll();
 }
 function render() {
   if (!state.loaded) return;
-  const hash = location.hash || '#/materials';
-  if (!hash.startsWith('#/note/') && !hash.startsWith('#/claim/') && hash !== '#/new') renderSidebar();
+  const hash = currentRoute();
+  if (!hash.startsWith('#/note/') && !hash.startsWith('#/claim/') && ![HOME_ROUTE, '#/new', '#/share'].includes(hash)) renderSidebar();
   renderMain();
 }
 
 async function init() {
-  applyTheme(document.documentElement.dataset.theme || 'light');
-  $('#theme-toggle').onclick = () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  bindAppearance();
   $('#search-toggle').onclick = () => setSearchOpen(!$('.topbar').classList.contains('search-open'));
   $('#filter-toggle').onclick = toggleDrawer;
   $('#drawer-overlay').onclick = closeDrawer;
@@ -2164,7 +2423,7 @@ async function init() {
   }, { passive: true });
   window.addEventListener('beforeunload', (event) => { if (state.dirty) { event.preventDefault(); event.returnValue = ''; } });
   window.addEventListener('hashchange', () => {
-    const next = location.hash || '#/materials';
+    const next = currentRoute();
     if (state.dirty) {
       history.replaceState(null, '', lastHash);
       confirmDiscard(() => { location.hash = next; });
@@ -2174,11 +2433,13 @@ async function init() {
     const saved = contexts.get(next);
     if (saved) {
       state.q = saved.q; state.statuses = new Set(saved.statuses); state.activeTag = saved.activeTag;
-      state.materialCategory = saved.materialCategory; state.resultType = saved.resultType; state.queueView = saved.queueView; pendingScroll = saved.scroll;
+      state.materialCategory = saved.materialCategory; state.resultType = saved.resultType;
+      state.queueView = ['stale', 'manual'].includes(saved.queueView) ? 'stale' : 'asserted';
+      pendingScroll = saved.scroll;
     } else { pendingScroll = null; window.scrollTo(0, 0); }
     lastHash = next;
     $('#search').value = state.q;
-    state.expandedId = null; closeDrawer(); setSearchOpen(false); render();
+    closeDrawer(); setSearchOpen(false); render();
   });
   try { await loadData(); } catch (error) {
     $('#main').innerHTML = '<div class="empty-state">加载失败：' + esc(error.message) + '<br>请确认网页服务正在运行。</div>'; return;

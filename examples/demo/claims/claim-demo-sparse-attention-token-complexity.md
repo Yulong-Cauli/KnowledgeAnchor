@@ -15,7 +15,6 @@ evidence:
     relation: supports
 falsifiers:
   - "在示例库复现中，合并一半 token 的相对耗时高于 0.5×"
-review_due: 2027-03-15
 related: [claim-demo-demo-library-renders-offline]
 signoff: null
 ---

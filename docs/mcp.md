@@ -63,7 +63,7 @@ node tools/mcp.mjs
 {"query":"目标方法", "mode":"decision"}
 ```
 
-此模式仅返回结构校验合法、签署字段齐全的 `verified` 卡片。旧复核日期不参与筛选。没有匹配结果时明确返回缺口。
+此模式仅返回结构校验合法、签署字段齐全的 `verified` 卡片。没有匹配结果时明确返回缺口。
 
 使用筛选结果时，仍需查看 scope、用户 stance 和原始证据。MCP 的 `usage.evidence_revalidated: false` 表示本次查询未重新核对证据。
 

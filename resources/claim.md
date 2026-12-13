@@ -9,12 +9,12 @@ note: library/path/to/note.md#section-anchor
 paper: ""
 stance: watch
 evidence:
+  # 本库实测或复算先归档，再引用 experiments/<实验>/RESULTS.md 或 experiments/<实验>/results/metrics.json。
   - source: library/path/to/note.md
     locator: "§X / p.N"
     quote: ""
     relation: supports
 # 统计记录可省略 falsifiers；有明确待检验预测时再添加具体条件列表。
-review_due: YYYY-MM-DD
 related: []
 signoff: null
 ---

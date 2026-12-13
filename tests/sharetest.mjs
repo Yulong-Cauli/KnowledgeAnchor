@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { loadClaims, buildIndex, serializeClaim } from '../tools/lib/ka-lib.mjs';
+import { loadClaims, buildIndex, serializeClaim, validateClaims } from '../tools/lib/ka-lib.mjs';
 import { createKnowledgeServer } from '../tools/serve.mjs';
 import {
   analyzeExport,
@@ -27,7 +27,7 @@ const RAW_URL = 'https://raw.githubusercontent.com/Yulong-Cauli/KnowledgeAnchor/
 const NOTE_A = 'library/A/笔记A.md';
 const NOTE_B = 'library/B/笔记B.md';
 const FIGURE = 'library/assets/ShareAssets/Figure1.svg';
-const PAPER_PDF = 'library/assets/ShareAssets/paper.pdf';
+const PAPER_PDF = 'library/assets/ShareAssets/paper 原件.pdf';
 const EVIDENCE_MD = 'nightshift/verify/evidence.md';
 
 function card(id, extra = {}, body = '## 正文\n\n内容。') {
@@ -53,7 +53,7 @@ function senderRoot() {
   fs.mkdirSync(path.join(root, 'library/B'), { recursive: true });
   fs.mkdirSync(path.join(root, 'library/assets/ShareAssets'), { recursive: true });
   fs.mkdirSync(path.join(root, 'nightshift/verify'), { recursive: true });
-  fs.writeFileSync(path.join(root, NOTE_A), `# 笔记A\n\n![远程图](${RAW_URL})\n\n![本地图](../assets/ShareAssets/Figure1.svg)\n\n[笔记B](${NOTE_B})\n\n引用 [另一卡](../../claims/claim-share-delta.md)。\n`);
+  fs.writeFileSync(path.join(root, NOTE_A), `# 笔记A\n\n![远程图](${RAW_URL})\n\n![本地图](../assets/ShareAssets/Figure1.svg)\n\n[论文](<../assets/ShareAssets/paper 原件.pdf>)\n\n[笔记B](${NOTE_B})\n\n引用 [另一卡](../../claims/claim-share-delta.md)。\n`);
   fs.writeFileSync(path.join(root, NOTE_B), '# 笔记B\n\n只被链接的笔记。\n');
   fs.writeFileSync(path.join(root, FIGURE), '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>');
   fs.writeFileSync(path.join(root, PAPER_PDF), '%PDF-1.4 fixture');
@@ -81,6 +81,54 @@ function manifestWith(entries, patch = {}) {
   const manifest = JSON.parse(entries.find((e) => e.name === 'manifest.json').data.toString('utf8'));
   return Buffer.from(JSON.stringify({ ...manifest, ...patch }));
 }
+
+test('experiment evidence requires approval and remains a dependency on import', (t) => {
+  const sender = senderRoot();
+  const receiver = fs.mkdtempSync(path.join(os.tmpdir(), 'ka-share-experiment-'));
+  const redirected = fs.mkdtempSync(path.join(os.tmpdir(), 'ka-share-redirect-'));
+  t.after(() => {
+    for (const root of [sender, receiver, redirected]) fs.rmSync(root, { recursive: true, force: true });
+  });
+  const id = 'claim-share-experiment';
+  const result = 'experiments/复算 示例/run-1/results/metrics.json';
+  const resultBytes = '{"count":42}';
+  fs.mkdirSync(path.dirname(path.join(sender, result)), { recursive: true });
+  fs.writeFileSync(path.join(sender, result), resultBytes);
+  writeClaim(sender, card(id, { note: undefined, evidence: [
+    { source: result.replace(' ', '%20'), locator: 'run-1 / count', quote: '42', relation: 'supports' },
+  ] }));
+  const selection = { claims: [id] };
+  const cardPath = `claims/${id}.md`;
+  const preview = analyzeExport(sender, selection);
+  assert.ok(preview.suggestions.evidence.some((row) => row.path === result && row.required));
+
+  const unapproved = buildSharePackage(sender, selection);
+  assert.equal(unapproved.pending[0].id, id);
+  assert.ok(!unapproved.entries.some((entry) => entry.name === result || entry.name === cardPath));
+
+  const checked = validateShareArchive(buildZip(buildSharePackage(sender, { ...selection, evidence: [result] }).entries));
+  assert.deepEqual(checked.errors ?? [], []);
+  assert.deepEqual(verifyPackageSelfContained(checked.files), []);
+  const helpers = { loadClaims, buildIndex };
+  const imported = applyImport(receiver, checked, [], helpers);
+  assert.equal(imported.written, 2);
+  assert.equal(imported.indexError, null);
+  assert.equal(fs.readFileSync(path.join(receiver, result), 'utf8'), resultBytes);
+  assert.deepEqual(validateClaims(loadClaims(receiver).claims, receiver), []);
+  assert.equal(planImport(receiver, checked, loadClaims(receiver).claims).skip.length, 2);
+
+  fs.mkdirSync(path.join(redirected, 'claims'));
+  fs.symlinkSync(path.join(sender, 'experiments'), path.join(redirected, 'experiments'), process.platform === 'win32' ? 'junction' : 'dir');
+  const blocked = applyImport(redirected, checked, [], helpers);
+  assert.equal(blocked.written, 0);
+  assert.ok(blocked.plan.pending.some((row) => row.path === cardPath));
+
+  fs.unlinkSync(path.join(receiver, cardPath));
+  fs.writeFileSync(path.join(receiver, result), '{"count":43}');
+  const conflict = planImport(receiver, checked, []);
+  assert.ok(conflict.conflict.some((row) => row.path === result));
+  assert.ok(conflict.pending.some((row) => row.path === cardPath));
+});
 
 test('zip container: unicode names round-trip, corruption and hazards rejected', () => {
   const zip = buildZip([
@@ -137,7 +185,7 @@ test('export notes-only: auto attachments, GitHub URL rewrite, manifest hashes',
     const built = buildSharePackage(root, { notes: [NOTE_A] });
     assert.equal(built.error, undefined);
     const names = entryNames(built.entries);
-    assert.ok(names.has('manifest.json') && names.has(NOTE_A) && names.has(FIGURE));
+    assert.ok(names.has('manifest.json') && names.has(NOTE_A) && names.has(FIGURE) && names.has(PAPER_PDF));
     assert.ok(!names.has(NOTE_B), '未确认的链接笔记不随包');
 
     const packagedNote = built.entries.find((e) => e.name === NOTE_A).data.toString('utf8');

@@ -1,0 +1,74 @@
+import javax.inject.Inject
+
+plugins {
+    id 'com.android.application' version '9.5.0'
+}
+
+android {
+    namespace = 'org.knowledgeanchor.mobile'
+    compileSdk = 37
+    buildToolsVersion = '37.0.0'
+
+    defaultConfig {
+        applicationId = 'org.knowledgeanchor.mobile'
+        minSdk = 34
+        targetSdk = 37
+        versionCode = 4
+        versionName = '0.1.3'
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+abstract class CopySharedWebFiles extends DefaultTask {
+    @InputFiles
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract ConfigurableFileCollection getWebFiles()
+
+    @Input
+    abstract Property<Boolean> getLauncherIcon()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
+
+    @Inject
+    abstract FileSystemOperations getFileSystemOperations()
+
+    @TaskAction
+    void copyFiles() {
+        fileSystemOperations.sync {
+            into(outputDirectory)
+            if (launcherIcon.get()) {
+                from(webFiles) {
+                    rename { 'ic_launcher.png' }
+                    into('mipmap-xxxhdpi')
+                }
+            } else {
+                from(webFiles)
+            }
+        }
+    }
+}
+
+def sharedAssets = tasks.register('syncReaderAssets', CopySharedWebFiles) {
+    webFiles.from(fileTree('../web') {
+        include 'reader.mjs', 'experiment-artifacts.mjs', 'claim-format.mjs', 'knowledge-search.mjs',
+                'icon-192.png', 'vendor/**'
+    })
+    launcherIcon = false
+    outputDirectory = layout.buildDirectory.dir('generated/readerAssets')
+}
+def launcherResources = tasks.register('syncLauncherIcon', CopySharedWebFiles) {
+    webFiles.from(file('../web/icon-192.png'))
+    launcherIcon = true
+    outputDirectory = layout.buildDirectory.dir('generated/launcherResources')
+}
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.sources.assets.addGeneratedSourceDirectory(sharedAssets, { it.outputDirectory })
+        variant.sources.res.addGeneratedSourceDirectory(launcherResources, { it.outputDirectory })
+    }
+}
