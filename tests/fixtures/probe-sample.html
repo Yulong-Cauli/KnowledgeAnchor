@@ -1,0 +1,44 @@
+<!--
+  Source of web/mobile/probe-sample.pdf: a synthetic page (Chinese and English text, a table,
+  a vector diagram and KaTeX formulas) that headless Chrome prints to PDF. Nothing here
+  comes from a real paper. Regenerate from the app/ directory with
+
+    chrome --headless=new --disable-gpu --no-pdf-header-footer --virtual-time-budget=4000 
+      --print-to-pdf=web/mobile/probe-sample.pdf file:///<absolute path>/tests/fixtures/probe-sample.html
+-->
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<link rel="stylesheet" href="../../web/vendor/katex/katex.min.css">
+<style>
+  body { font-family: "Microsoft YaHei", "Segoe UI", sans-serif; font-size: 11pt; margin: 16mm; color: #18241d; }
+  h1 { font-size: 16pt; margin: 0 0 4pt; } h2 { font-size: 12.5pt; margin: 14pt 0 4pt; }
+  .sub { color: #59655f; font-size: 9.5pt; } table { border-collapse: collapse; } td, th { border: 1px solid #8a958e; padding: 3pt 9pt; }
+  svg { display: block; margin: 6pt 0; } .formula { color: #18241d; }
+</style></head>
+<body>
+<h1>KnowledgeAnchor 离线自检样例</h1>
+<p class="sub">合成文档 · 仅用于检查 iPad / iPhone 上的 PDF 渲染 · Synthetic sample for a rendering self-test</p>
+<p>这是一段中文正文，用来确认嵌入字体能够显示。This sentence is English, mixed with 数字 0123456789 and symbols αβγ∑√≤≠. 如果这一页的文字、表格、图形和公式都清晰完整，说明 PDF 渲染链路工作正常。</p>
+<svg width="430" height="96" viewBox="0 0 430 96">
+  <rect x="4" y="26" width="110" height="44" rx="7" fill="#e3f1e7" stroke="#126342"/>
+  <rect x="160" y="26" width="110" height="44" rx="7" fill="#fff0d6" stroke="#a06a12"/>
+  <rect x="316" y="26" width="110" height="44" rx="7" fill="#e5ecfb" stroke="#2b55a7"/>
+  <path d="M114 48 H158" stroke="#59655f" stroke-width="2"/><path d="M152 43 L160 48 L152 53 Z" fill="#59655f"/>
+  <path d="M270 48 H314" stroke="#59655f" stroke-width="2"/><path d="M308 43 L316 48 L308 53 Z" fill="#59655f"/>
+  <g font-size="13" text-anchor="middle" fill="#18241d"><text x="59" y="53">笔记 L1</text><text x="215" y="53">证据</text><text x="371" y="53">Claim L3</text></g>
+</svg>
+<h2>表格</h2>
+<table><tr><th>项目</th><th>期望</th><th>说明</th></tr>
+<tr><td>中文</td><td>正常</td><td>嵌入字体子集</td></tr><tr><td>Formulas</td><td>pass</td><td>KaTeX 排版后打印</td></tr>
+<tr><td>矢量图</td><td>正常</td><td>SVG 转路径</td></tr></table>
+<h2>公式</h2>
+<p>行内公式 <span class="formula" data-tex="\hat{\theta} = (\mathbf{X}^{\top}\mathbf{X})^{-1}\mathbf{X}^{\top}\mathbf{y}"></span> 出现在句子中间，块级公式单独占一行：</p>
+<div class="formula display" data-tex="\mathcal{L}(\theta) = -\frac{1}{N}\sum_{i=1}^{N}\log p_{\theta}(y_i \mid x_i)"></div>
+<div class="formula display" data-tex="\mathrm{SQNR} \approx 6.02\,b + 1.76\ \mathrm{dB}"></div>
+<script src="../../web/vendor/katex/katex.min.js"></script>
+<script>
+  document.querySelectorAll('.formula').forEach((element) => {
+    katex.render(element.dataset.tex, element, { displayMode: element.classList.contains('display'), throwOnError: false });
+  });
+</script>
+</body></html>
