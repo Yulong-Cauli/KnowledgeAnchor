@@ -31,6 +31,9 @@ abstract class CopySharedWebFiles extends DefaultTask {
     @Input
     abstract Property<Boolean> getLauncherIcon()
 
+    @Input
+    abstract MapProperty<String, String> getRenames()
+
     @OutputDirectory
     abstract DirectoryProperty getOutputDirectory()
 
@@ -39,6 +42,7 @@ abstract class CopySharedWebFiles extends DefaultTask {
 
     @TaskAction
     void copyFiles() {
+        def targets = renames.get()
         fileSystemOperations.sync {
             into(outputDirectory)
             if (launcherIcon.get()) {
@@ -47,7 +51,9 @@ abstract class CopySharedWebFiles extends DefaultTask {
                     into('mipmap-xxxhdpi')
                 }
             } else {
-                from(webFiles)
+                from(webFiles) {
+                    rename { targets.getOrDefault(it, it) }
+                }
             }
         }
     }
@@ -57,7 +63,14 @@ def sharedAssets = tasks.register('syncReaderAssets', CopySharedWebFiles) {
     webFiles.from(fileTree('../web') {
         include 'reader.mjs', 'experiment-artifacts.mjs', 'claim-format.mjs', 'knowledge-search.mjs',
                 'icon-192.png', 'vendor/**'
+        exclude 'vendor/pdfjs/**' // the shell renders PDFs natively
     })
+    // The shared offline page imports './platform.mjs'; ship it the Android bridge under that name.
+    webFiles.from(fileTree('../web/mobile') {
+        include 'index.html', 'mobile.mjs', 'mobile.css', 'image-gestures.mjs'
+    })
+    webFiles.from(file('../web/mobile/platform-android.mjs'))
+    renames = ['platform-android.mjs': 'platform.mjs']
     launcherIcon = false
     outputDirectory = layout.buildDirectory.dir('generated/readerAssets')
 }

@@ -6,17 +6,18 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="color-scheme" content="light dark">
   <title>KnowledgeAnchor</title>
-  <link rel="stylesheet" href="/vendor/katex/katex.min.css">
-  <link rel="stylesheet" href="/mobile.css">
-  <script defer src="/vendor/markdown-it/markdown-it.min.js"></script>
-  <script defer src="/vendor/katex/katex.min.js"></script>
-  <script type="module" src="/mobile.mjs"></script>
+  <!-- Relative paths: the page is served from a host root and from a site subdirectory. -->
+  <link rel="stylesheet" href="./vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="./mobile.css">
+  <script defer src="./vendor/markdown-it/markdown-it.min.js"></script>
+  <script defer src="./vendor/katex/katex.min.js"></script>
+  <script type="module" src="./mobile.mjs"></script>
 </head>
 <body>
   <header class="app-bar">
     <div class="bar-inner">
       <div class="identity">
-        <img class="brand-icon" src="/icon-192.png" alt="">
+        <img class="brand-icon" src="./icon-192.png" alt="">
         <div><strong>KnowledgeAnchor</strong><span>离线资料库</span></div>
       </div>
       <button type="button" class="primary" id="import-button">导入资料</button>

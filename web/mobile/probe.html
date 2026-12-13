@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="KA自检">
+  <meta name="theme-color" content="#F7F8F5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141916" media="(prefers-color-scheme: dark)">
+  <title>KnowledgeAnchor 自检</title>
+  <link rel="icon" type="image/png" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-180.png">
+  <link rel="manifest" href="./probe-manifest.webmanifest">
+  <link rel="stylesheet" href="./vendor/katex/katex.min.css">
+  <script defer src="./vendor/markdown-it/markdown-it.min.js"></script>
+  <script defer src="./vendor/katex/katex.min.js"></script>
+  <script type="module" src="./probe.mjs"></script>
+  <style>
+    :root { color-scheme: light dark; --paper: #f7f8f5; --surface: #fff; --deep: #18241d; --muted: #59655f; --line: #dce3dc;
+      --brand: #126342; --brand-bg: #e3f1e7; --danger: #8f2a29; --warn-bg: #fff6e0; --warn: #7a5200; }
+    @media (prefers-color-scheme: dark) { :root { --paper: #141916; --surface: #1c231f; --deep: #edf5ed; --muted: #aab8ae;
+      --line: #36443c; --brand: #9be3b4; --brand-bg: #263e30; --danger: #ffb4ab; --warn-bg: #3d3216; --warn: #ffd98a; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--deep); font: 16px/1.6 system-ui, "Noto Sans CJK SC", "PingFang SC", sans-serif; }
+    main { max-width: 760px; margin: 0 auto;
+      padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+        max(28px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+    h1 { font-size: 1.45rem; letter-spacing: -.02em; margin: 4px 0 6px; }
+    h2 { font-size: 1.08rem; margin: 30px 0 8px; }
+    p { margin: 6px 0; overflow-wrap: anywhere; }
+    .muted { color: var(--muted); font-size: .92rem; }
+    button, select { font: inherit; color: inherit; min-height: 48px; border-radius: 12px; padding: 8px 14px; margin: 6px 8px 6px 0; }
+    button { cursor: pointer; border: 1px solid var(--line); background: var(--surface); }
+    .primary, .button { background: var(--brand); color: #fff; border-color: var(--brand); font-weight: 700; text-decoration: none;
+      display: inline-block; }
+    @media (prefers-color-scheme: dark) { .primary, .button { color: #13261b; } }
+    select { border: 1px solid var(--line); background: var(--surface); max-width: 100%; }
+    :disabled { opacity: .6; cursor: wait; }
+    .checks { list-style: none; margin: 8px 0; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+    .checks li { padding: 10px 14px; display: grid; grid-template-columns: 4.4em minmax(0, 1fr); gap: 2px 10px; align-items: baseline; }
+    .checks li + li { border-top: 1px solid var(--line); }
+    .checks .state { font-size: .82rem; font-weight: 700; text-align: center; border-radius: 7px; padding: 1px 0; }
+    .state-pass { background: var(--brand-bg); color: var(--brand); }
+    .state-fail { background: var(--warn-bg); color: var(--danger); }
+    .state-note { background: var(--warn-bg); color: var(--warn); }
+    .state-wait { background: var(--paper); color: var(--muted); }
+    .checks .title { font-weight: 650; }
+    .checks .detail { grid-column: 2; color: var(--muted); font-size: .86rem; overflow-wrap: anywhere; }
+    .checks .action { grid-column: 2; }
+    .checks .action :first-child { margin-left: 0; }
+    #insets { position: absolute; visibility: hidden; width: 0; height: 0;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+    dialog { border: 0; padding: 16px; background: var(--surface); color: var(--deep); width: 100%; height: 100%; max-width: none; max-height: none; }
+    .sample { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px; margin-top: 10px; overflow-x: auto; }
+    .sample table { border-collapse: collapse; } .sample td, .sample th { border: 1px solid var(--line); padding: 2px 10px; }
+    .probe-canvas { display: block; width: 100%; height: auto; margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+    textarea { width: 100%; margin-top: 8px; font: 12px/1.45 ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 10px;
+      padding: 10px; background: var(--surface); color: var(--deep); }
+    ul.log { padding-left: 20px; font: 13px/1.6 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>KnowledgeAnchor 离线版自检</h1>
+  <p class="muted">检查这台设备是否具备离线阅读器需要的能力。结果只保存在本机，不会上传；检查完把报告复制出来即可。</p>
+  <p id="status" class="muted" role="status" aria-live="polite">正在加载…</p>
+
+  <h2>一、自动检查</h2>
+  <p class="muted">点一下按钮，大约需要 10 到 20 秒，期间请不要切到别的 App。</p>
+  <button type="button" class="primary" id="run">开始自动检查</button>
+  <ol class="checks" id="auto"></ol>
+
+  <h2>二、需要你操作的检查</h2>
+  <ol class="checks" id="manual"></ol>
+
+  <h2>三、断网冷启动</h2>
+  <p class="muted">1. 开启飞行模式，关闭 Wi-Fi。2. 上滑彻底关掉这个 App。3. 重新从主屏幕打开，回到本页。</p>
+  <p class="muted">如果页面还能打开，下面的启动记录里会多出一行「联网=否」。能看到这一行就算通过。</p>
+  <ul class="log" id="launches"></ul>
+
+  <h2>四、渲染样例</h2>
+  <p class="muted">自动检查会在这里画出一页 PDF。请确认中文、公式、表格和流程图都完整清晰。</p>
+  <div class="sample" id="stage"></div>
+
+  <h2>五、报告</h2>
+  <p class="muted">全部做完后复制下面的文字，发回到电脑上的对话里。</p>
+  <button type="button" class="primary" id="copy">复制报告</button>
+  <button type="button" id="share">分享为文本文件</button>
+  <button type="button" id="reset">清空本机记录</button>
+  <textarea id="report" readonly rows="14" aria-label="自检报告"></textarea>
+  <div id="insets" aria-hidden="true"></div>
+</main>
+</body>
+</html>

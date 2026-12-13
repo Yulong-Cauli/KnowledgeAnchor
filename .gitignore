@@ -17,3 +17,6 @@ docs/local/
 .obsidian/
 # Derived per-library index (always regenerable via ka.mjs index)
 index/
+
+# Offline PWA site (node tools/build-mobile.mjs)
+build/

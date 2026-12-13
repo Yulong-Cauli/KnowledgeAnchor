@@ -12,5 +12,26 @@
     "license": "MIT",
     "source": "https://registry.npmjs.org/katex/-/katex-0.19.1.tgz",
     "integrity": "sha512-jG8uKntjSEcm2EpQOh0XturpPuuC9r3Sq5HLHdsFdWZT27E672SF19QEi+of0/YeOy15lDgRhKvr5614uRrEfA=="
+  },
+  {
+    "name": "pdfjs-dist",
+    "version": "6.5.438",
+    "license": "Apache-2.0",
+    "source": "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz",
+    "integrity": "sha512-vg8Pw1x+AFKy4AMDvhuWl5cOYV8d698UoEANoFFhc79hqXDnZQqnOXoxw3HG907WHOg1JYOvLhP756boddFxpA==",
+    "files": {
+      "legacy/build/pdf.min.mjs": "pdf.min.mjs",
+      "legacy/build/pdf.worker.min.mjs": "pdf.worker.min.mjs",
+      "LICENSE": "LICENSE",
+      "wasm/jbig2.wasm": "wasm/jbig2.wasm",
+      "wasm/openjpeg.wasm": "wasm/openjpeg.wasm",
+      "wasm/qcms_bg.wasm": "wasm/qcms_bg.wasm",
+      "wasm/LICENSE_JBIG2": "wasm/LICENSE_JBIG2",
+      "wasm/LICENSE_PDFJS_JBIG2": "wasm/LICENSE_PDFJS_JBIG2",
+      "wasm/LICENSE_OPENJPEG": "wasm/LICENSE_OPENJPEG",
+      "wasm/LICENSE_PDFJS_OPENJPEG": "wasm/LICENSE_PDFJS_OPENJPEG",
+      "wasm/LICENSE_QCMS": "wasm/LICENSE_QCMS",
+      "wasm/LICENSE_PDFJS_QCMS": "wasm/LICENSE_PDFJS_QCMS"
+    }
   }
 ]

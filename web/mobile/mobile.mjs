@@ -2,6 +2,7 @@ import { parseFrontmatter, splitBody } from './claim-format.mjs';
 import { claimSearchText, headingText, searchCorpus } from './knowledge-search.mjs';
 import { bindImageZoom, createReader, resolveLink, slugify } from './reader.mjs';
 import { setupImageGestures } from './image-gestures.mjs';
+import { platform } from './platform.mjs';
 
 const content = document.querySelector('#content');
 const searchPanel = document.querySelector('#search-panel');
@@ -28,11 +29,6 @@ const basename = (value) => value.split('/').at(-1);
 const imageFile = /\.(png|jpe?g|gif|svg|webp|avif|bmp)$/iu;
 const isPdf = (path) => /\.pdf$/iu.test(path);
 const routeHref = (kind, value) => '#/' + kind + '/' + encodeURIComponent(value);
-const api = (endpoint, path, id) => '/api/' + endpoint + '?path=' + encodeURIComponent(path)
-  + '&id=' + encodeURIComponent(id);
-const native = (action, key, value) => {
-  location.href = '/action/' + action + (key ? '?' + new URLSearchParams({ [key]: value }) : '');
-};
 
 function route() {
   const match = location.hash.match(/^#\/(note|claim|file)\/(.+)$/u);
@@ -61,7 +57,7 @@ function resolveTarget(value, source, use) {
   if (target.external) return use === 'image' ? null : target;
   if (use === 'image') {
     if (!state.paths.has(target.path) || !imageFile.test(target.path)) return null;
-    return { ...target, href: api('resource', target.path, state.snapshot.id) };
+    return { ...target, href: platform.resourceUrl(target.path, state.snapshot.id) };
   }
   if (target.kind === 'resource') {
     return { ...target, href: routeHref('file', target.path + (target.anchor ? '#' + target.anchor : '')) };
@@ -78,7 +74,7 @@ function entryKind(path) {
 }
 
 async function readText(path, snapshot, signal) {
-  const response = await fetch(api('text', path, snapshot.id), { signal });
+  const response = await platform.fetchApi(platform.api('text', path, snapshot.id), { signal });
   if (!response.ok) throw new Error(await response.text());
   return { text: await response.text(), truncated: response.headers.get('X-KA-Truncated') === '1' };
 }
@@ -119,7 +115,7 @@ async function loadSnapshot() {
   clearTimeout(state.searchTimer);
   state.loading = true;
   render();
-  const response = await fetch('/api/snapshot');
+  const response = await platform.fetchApi(platform.api('snapshot'));
   if (!response.ok) throw new Error('无法读取本地知识包');
   const snapshot = await response.json();
   state.snapshot = snapshot;
@@ -171,8 +167,8 @@ async function searchLongDocument(row, value, snapshot, signal, prefix) {
   const outstanding = new Set(terms.filter((term) => !metadata.includes(term)));
   if (!outstanding.size) return row;
   const overlap = Math.max(...terms.map((term) => term.length)) - 1;
-  const url = api('text', row.path, snapshot.id) + '&stream=1';
-  const response = await fetch(url, { signal });
+  const response = await platform.fetchApi(platform.api('text', row.path, snapshot.id) + '&stream=1',
+    { signal });
   if (!response.ok) throw new Error(await response.text());
 
   // For claims, exclude the YAML frontmatter from full-text matching.
@@ -313,7 +309,7 @@ function filePage(path, text, snapshot) {
   if (isPdf(path)) return title + '<button type="button" class="primary" data-pdf="' + escape(path) + '">打开 PDF</button>';
   if (imageFile.test(path)) {
     return title + '<img class="attachment-image reader-image" tabindex="0" alt="' + escape(basename(path))
-      + '" src="' + escape(api('resource', path, snapshot.id)) + '">';
+      + '" src="' + escape(platform.resourceUrl(path, snapshot.id)) + '">';
   }
   return path.endsWith('.md') ? markdown(text, path, true)
     : title + '<pre class="attachment-text">' + escape(text) + '</pre>';
@@ -389,7 +385,7 @@ window.packageImportFinished = async (error) => {
   }
 };
 
-importButton.addEventListener('click', () => native('pick'));
+importButton.addEventListener('click', () => platform.action('pick'));
 category.addEventListener('change', () => { state.homeOffset = 0; render(); });
 tabs.forEach((tab) => tab.addEventListener('click', () => {
   state.tab = tab.dataset.tab;
@@ -409,13 +405,13 @@ query.addEventListener('keydown', (event) => {
 content.addEventListener('click', (event) => {
   const target = event.target.closest('a, button');
   if (!target) return;
-  if (target.matches('[data-pick]')) return native('pick');
+  if (target.matches('[data-pick]')) return platform.action('pick');
   if (target.matches('[data-back]')) {
     if (history.state?.kaDetail) history.back();
     else location.hash = '#/';
     return;
   }
-  if (target.dataset.pdf) return native('pdf', 'path', target.dataset.pdf);
+  if (target.dataset.pdf) return platform.action('pdf', { path: target.dataset.pdf });
   if (target.dataset.anchor) {
     event.preventDefault();
     scrollToAnchor(target.dataset.anchor);
@@ -425,7 +421,7 @@ content.addEventListener('click', (event) => {
   if (!href) return;
   if (/^https?:\/\//iu.test(href)) {
     event.preventDefault();
-    native('link', 'url', href);
+    platform.action('link', { url: href });
   } else if (href.startsWith('#/')) {
     event.preventDefault();
     if (!route()) state.homeOffset = window.scrollY;
