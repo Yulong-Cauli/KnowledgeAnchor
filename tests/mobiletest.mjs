@@ -186,3 +186,20 @@ test('the offline PWA build is a closed set with a versioned shell', async (t) =
   assert.match(worker, new RegExp(`const CACHE = "ka-shell-${summary.version}";`, 'u'));
   assert.equal(buildMobile({ out, probe: true }).version, summary.version, 'an unchanged tree rebuilds to the same version');
 });
+
+test('the build command line accepts the options the Pages workflow passes', (t) => {
+  const tool = fileURLToPath(new URL('../tools/build-mobile.mjs', import.meta.url));
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ka-pwa-cli-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  // Run from the temp directory: a relative --out must never touch the working tree.
+  const run = (args) => execFileSync(process.execPath, [tool, ...args],
+    { encoding: 'utf8', cwd: os.tmpdir(), stdio: ['ignore', 'pipe', 'pipe'] });
+
+  const absolute = path.join(base, 'site');
+  assert.match(run(['--probe', '--out', absolute]), /built \d+ file\(s\).*\n.*entry \.\/probe\.html/u);
+  assert.ok(fs.existsSync(path.join(absolute, 'sw.js')));
+  assert.match(run(['--probe', '--out', path.basename(base)]), /built \d+ file\(s\)/u, 'a relative --out resolves against the working directory');
+  assert.ok(fs.existsSync(path.join(base, 'sw.js')));
+  assert.throws(() => run(['--probe', '--out']), /Usage:/u, 'a flag without its value is rejected');
+  assert.throws(() => run(['--force']), /Usage:/u, 'an unknown flag is rejected');
+});

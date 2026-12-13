@@ -141,8 +141,10 @@ function main(argv) {
   let out = path.join(APP_ROOT, 'build', 'pwa');
   let probe = false;
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === '--out' && argv[i + 1] !== undefined) out = path.resolve(argv[i + 1]);
-    else if (argv[i] === '--probe') probe = true;
+    if (argv[i] === '--out' && argv[i + 1] !== undefined) {
+      out = path.resolve(argv[i + 1]);
+      i += 1;
+    } else if (argv[i] === '--probe') probe = true;
     else { console.error('Usage: node tools/build-mobile.mjs [--out build/pwa] [--probe]'); process.exit(2); }
   }
   try {
