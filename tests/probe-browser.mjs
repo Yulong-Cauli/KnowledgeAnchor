@@ -16,7 +16,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
-import net from 'node:net';
+import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -240,18 +240,15 @@ class Session {
 }
 
 // ------------------------------------------------------------ fixtures --
-const freePort = () => new Promise((resolve) => {
-  const probe = net.createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
-});
-
-// The local stand-in for GitHub Pages. It can be stopped and started again on
-// the same address, which is how the network is taken away.
+// A stopped site keeps its URL for the offline check. Later, independent
+// fixtures can bind a new port even if Windows has not released the old one.
 class Site {
-  constructor(root, port) { this.root = root; this.port = port; this.server = null; }
+  constructor(root) { this.root = root; this.server = null; }
   get url() { return `http://127.0.0.1:${this.port}${MOUNT}probe.html`; }
   async start() {
-    this.server = createMobileServer({ root: this.root, mount: MOUNT }).listen(this.port, '127.0.0.1');
-    await new Promise((resolve) => this.server.once('listening', resolve));
+    this.server = createMobileServer({ root: this.root, mount: MOUNT }).listen(0, '127.0.0.1');
+    await once(this.server, 'listening');
+    this.port = this.server.address().port;
   }
   async stop() {
     if (this.server) await new Promise((resolve) => this.server.close(resolve));
@@ -284,10 +281,9 @@ async function main() {
   const live = process.argv.includes('--live');
   const site = path.join(base, 'site');
   const summary = buildMobile({ out: site, probe: true, dataRoot: path.join(base, 'knowledge-base') });
-  const port = await freePort();
   const serving = path.join(base, 'serving'); // what the server hands out right now
   copy(site, serving);
-  const www = new Site(serving, port);
+  const www = new Site(serving);
   // Puts another copy of the site online; the previous one is kept aside.
   const swap = (next) => {
     copy(next, path.join(base, 'next'));
@@ -653,7 +649,7 @@ async function published(base, summary) {
     let state = await page.state();
     judgeRun(state, 'published');
     await page.noErrors('published');
-    expect(state.build?.version === summary.version, 'the published build is this one', `${state.build?.version} != ${summary.version}`);
+    expect(state.build?.version === summary.version, 'the published build is this one', `published ${state.build?.version}, local ${summary.version}`);
     await page.until('navigator.serviceWorker?.controller !== null', 'service worker takes control');
     await page.offline(true);
     await page.send('Page.reload');
