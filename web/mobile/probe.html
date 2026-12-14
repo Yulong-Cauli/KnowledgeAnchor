@@ -32,10 +32,10 @@
     h2 { font-size: 1.08rem; margin: 30px 0 8px; }
     p { margin: 6px 0; overflow-wrap: anywhere; }
     .muted { color: var(--muted); font-size: .92rem; }
-    button, select { font: inherit; color: inherit; min-height: 48px; border-radius: 12px; padding: 8px 14px; margin: 6px 8px 6px 0; }
+    button, select, .button { font: inherit; color: inherit; min-height: 48px; border-radius: 12px; padding: 8px 14px; margin: 6px 8px 6px 0; }
     button { cursor: pointer; border: 1px solid var(--line); background: var(--surface); }
     .primary, .button { background: var(--brand); color: #fff; border-color: var(--brand); font-weight: 700; text-decoration: none;
-      display: inline-block; }
+      display: inline-flex; align-items: center; justify-content: center; }
     @media (prefers-color-scheme: dark) { .primary, .button { color: #13261b; } }
     select { border: 1px solid var(--line); background: var(--surface); max-width: 100%; }
     :disabled { opacity: .6; cursor: wait; }
@@ -44,13 +44,16 @@
     .checks li + li { border-top: 1px solid var(--line); }
     .checks .state { font-size: .82rem; font-weight: 700; text-align: center; border-radius: 7px; padding: 1px 0; }
     .state-pass { background: var(--brand-bg); color: var(--brand); }
-    .state-fail { background: var(--warn-bg); color: var(--danger); }
-    .state-note { background: var(--warn-bg); color: var(--warn); }
+    .state-fail, .state-skip { background: var(--warn-bg); color: var(--danger); }
+    .state-note, .state-limit { background: var(--warn-bg); color: var(--warn); }
     .state-wait { background: var(--paper); color: var(--muted); }
     .checks .title { font-weight: 650; }
     .checks .detail { grid-column: 2; color: var(--muted); font-size: .86rem; overflow-wrap: anywhere; }
     .checks .action { grid-column: 2; }
     .checks .action :first-child { margin-left: 0; }
+    input[type="text"] { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px;
+      background: var(--surface); max-width: 100%; }
+    .device label { display: block; margin: 6px 0; } .device input { width: min(20em, 100%); margin-left: 6px; }
     #insets { position: absolute; visibility: hidden; width: 0; height: 0;
       padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
     dialog { border: 0; padding: 16px; background: var(--surface); color: var(--deep); width: 100%; height: 100%; max-width: none; max-height: none; }
@@ -74,11 +77,13 @@
   <ol class="checks" id="auto"></ol>
 
   <h2>二、需要你操作的检查</h2>
+  <p class="muted">文件选择：先点「选择 .ka 文件」，看弹出的选择器里 .ka 能不能选。取消、或选了 ZIP 和别的文件，都不会记成通过；每次选择各记一行。</p>
+  <p class="muted">外链：A、B 各点一次，回到本页后在各自的菜单里选结果。</p>
   <ol class="checks" id="manual"></ol>
 
   <h2>三、断网冷启动</h2>
   <p class="muted">1. 开启飞行模式，关闭 Wi-Fi。2. 上滑彻底关掉这个 App。3. 重新从主屏幕打开，回到本页。</p>
-  <p class="muted">如果页面还能打开，下面的启动记录里会多出一行「联网=否」。能看到这一行就算通过。</p>
+  <p class="muted">重开后检查下方最新记录是否显示「联网=否、受控=是」。回到第二部分确认已从主屏幕重开，再点「开始自动检查」，确认断网时公式和样例 PDF 仍能画出来。</p>
   <ul class="log" id="launches"></ul>
 
   <h2>四、渲染样例</h2>
@@ -86,7 +91,11 @@
   <div class="sample" id="stage"></div>
 
   <h2>五、报告</h2>
-  <p class="muted">全部做完后复制下面的文字，发回到电脑上的对话里。</p>
+  <p class="muted">全部做完后复制下面的文字，发回到电脑上的对话里。上一次的自动检查结果和这次的启动记录都在里面；页面重新打开后样例区是空的，报告会注明样例需要重跑。</p>
+  <div class="device">
+    <label>机型<input type="text" id="device-model" autocomplete="off" placeholder="自动识别不了时填写，如 iPad Pro 11 英寸"></label>
+    <label>系统版本<input type="text" id="device-os" autocomplete="off" placeholder="如 iPadOS 18.2，见「设置 → 通用 → 关于本机」"></label>
+  </div>
   <button type="button" class="primary" id="copy">复制报告</button>
   <button type="button" id="share">分享为文本文件</button>
   <button type="button" id="reset">清空本机记录</button>

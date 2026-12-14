@@ -25,8 +25,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Contracts, reader and share-package regression
-        run: node --test tests/mobiletest.mjs tests/readertest.mjs tests/sharetest.mjs
+      - name: Contracts, reader, share-package and probe regression
+        run: node --test tests/mobiletest.mjs tests/readertest.mjs tests/sharetest.mjs tests/probetest.mjs
       - name: Assemble the site
         run: node tools/build-mobile.mjs --probe --out build/pwa
       - uses: actions/configure-pages@v5
